@@ -28,7 +28,7 @@ use Psr\Log\LoggerInterface;
  *
  * 铁律——本类运行在 HTTP 请求进程里（事件监听器同步调用），因此：
  *   1. 只做轻量匹配并尽快入队（注册表查询 + 属性读取 + 占用 + push），
- *      能力检查与实际执行全部发生在队列 worker 的 BotTaskJob 里；
+ *      能力检查与实际执行全部发生在队列 worker 的 BotDrainJob 里；
  *   2. 任何异常都不允许冒泡——机器人平台的故障绝不能把用户的发帖
  *      请求打挂。统一捕获、记日志、继续，dedupe 释放后下一事件可
  *      自然重新触发。
@@ -52,9 +52,22 @@ class EventPlanner
 
     /**
      * 派发一个领域事件：为每个订阅该事件且启用了对应任务的机器人
-     * 生成一个任务实例并入队。
+     * 生成一个任务实例并入队。任何异常都在此消化，绝不冒泡到用户请求。
      */
     public function dispatch(object $event): void
+    {
+        try {
+            $this->planAndEnqueue($event);
+        } catch (\Throwable $e) {
+            $this->logSafely('error', sprintf(
+                '[bot-platform] 事件触发处理失败（%s）：%s',
+                $event::class,
+                $e->getMessage(),
+            ));
+        }
+    }
+
+    private function planAndEnqueue(object $event): void
     {
         $eventClass = $event::class;
 
@@ -103,7 +116,7 @@ class EventPlanner
             try {
                 $context = $type->buildContext($event);
             } catch (\Throwable $e) {
-                $this->log->error(sprintf(
+                $this->logSafely('error', sprintf(
                     '[bot-platform] 任务 %s 的 buildContext 抛出异常：%s',
                     $type->getKey(),
                     $e->getMessage(),
@@ -114,14 +127,15 @@ class EventPlanner
 
             foreach ($subscribed as $bot) {
                 try {
-                    $fullContext = $context + [
+                    // 平台信封字段放在后面：buildContext 不得覆盖身份/配置/触发元数据。
+                    $fullContext = array_merge($context, [
                         'trigger' => 'event',
                         'event' => $eventClass,
                         'task_key' => $type->getKey(),
                         'bot_user_id' => (int) $bot->user_id,
                         'config' => $bot->taskConfig($type->getKey()),
                         'persona' => $bot->persona,
-                    ];
+                    ]);
 
                     $entries[] = [
                         'type' => $type,
@@ -133,7 +147,7 @@ class EventPlanner
                     $meta[] = ['type' => $type->getKey(), 'userId' => (int) $bot->user_id];
                 } catch (\Throwable $e) {
                     // dedupeKey 等任务级错误只放弃这一条，不影响其他机器人。
-                    $this->log->error(sprintf(
+                    $this->logSafely('error', sprintf(
                         '[bot-platform] 事件触发 %s × 机器人 #%d 失败：%s',
                         $type->getKey(),
                         $bot->user_id,
@@ -148,13 +162,13 @@ class EventPlanner
         }
 
         try {
-            // 同一事件唤醒的所有机器人合并为一个批次 Job（内部并发执行）。
+            // 同一事件唤醒的所有机器人合并排入一个统一 Drain Job（内部并发执行）。
             $results = $this->dispatcher->enqueueBatch($entries);
         } catch (\Throwable $e) {
             // 入队失败等环境问题：记日志后返回，绝不冒泡到用户请求。
             // 占用已被 TriggerDispatcher 释放，下一事件可重新触发。
-            $this->log->error(sprintf(
-                '[bot-platform] 事件触发批次入队失败：%s',
+            $this->logSafely('error', sprintf(
+                '[bot-platform] 事件触发入队失败：%s',
                 $e->getMessage(),
             ));
 
@@ -164,13 +178,24 @@ class EventPlanner
         foreach ($results as $index => $result) {
             if ($result->status === DispatchResult::INVALID) {
                 // 校验失败：只记日志，不占用不入队。
-                $this->log->notice(sprintf(
+                $this->logSafely('notice', sprintf(
                     '[bot-platform] 跳过任务 %s（机器人 #%d）：%s',
                     $meta[$index]['type'],
                     $meta[$index]['userId'],
                     $result->reason,
                 ));
             }
+        }
+    }
+
+    /**
+     * 日志通道自身不可用（权限/磁盘/配置）时也不能影响调用方请求。
+     */
+    private function logSafely(string $level, string $message): void
+    {
+        try {
+            $this->log->{$level}($message);
+        } catch (\Throwable) {
         }
     }
 

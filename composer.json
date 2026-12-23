@@ -8,7 +8,7 @@
         "scheduler",
         "framework"
     ],
-    "homepage": "https://gitee.com/lcoy/bot-platform",
+    "homepage": "https://gitee.com/lcoy/flarum-bot-platform",
     "type": "flarum-extension",
     "license": "MIT",
     "authors": [
@@ -18,8 +18,8 @@
         }
     ],
     "support": {
-        "issues": "https://gitee.com/lcoy/bot-platform/issues",
-        "source": "https://gitee.com/lcoy/bot-platform"
+        "issues": "https://gitee.com/lcoy/flarum-bot-platform/issues",
+        "source": "https://gitee.com/lcoy/flarum-bot-platform"
     },
     "require": {
         "php": "^8.3",

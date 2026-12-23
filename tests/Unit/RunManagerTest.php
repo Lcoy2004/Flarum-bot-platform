@@ -73,20 +73,20 @@ final class RunManagerTest extends DatabaseTestCase
         self::assertNull($run->error);
     }
 
-    public function test_retry_flow_keeps_running_until_terminal_failed(): void
+    public function test_retry_flow_returns_pending_until_terminal_failed(): void
     {
         $run = $this->runs->claim('fake', 7, 'k2');
 
-        // 第一次尝试失败：保持 running（可重试），原因可读。
+        // 第一次尝试失败：回到 pending（可重试），原因可读。
         $this->runs->markRunning($run, 1);
         $this->runs->markAttemptFailed($run, 'RuntimeException: 第一次失败');
 
         $run = TaskRun::find($run->id);
-        self::assertSame(TaskRun::STATUS_RUNNING, $run->status);
+        self::assertSame(TaskRun::STATUS_PENDING, $run->status);
         self::assertSame(1, $run->attempts);
         self::assertStringContainsString('第一次失败', (string) $run->error);
 
-        // 队列重试（第二次尝试）仍可执行。
+        // 下一波 Drain / 队列重试（第二次尝试）仍可执行。
         self::assertTrue($run->isExecutable());
 
         $this->runs->markRunning($run, 2);
@@ -96,6 +96,42 @@ final class RunManagerTest extends DatabaseTestCase
         self::assertSame(TaskRun::STATUS_FAILED, $run->status);
         self::assertTrue($run->isFinal());
         self::assertSame(2, $run->attempts);
+    }
+
+    public function test_begin_attempt_is_atomic_against_concurrent_claim(): void
+    {
+        $run = $this->runs->claim('fake', 7, 'atomic');
+
+        // 第一个 Drain 抢占成功。
+        self::assertTrue($this->runs->beginAttempt($run, 1));
+
+        $fresh = TaskRun::find($run->id);
+        self::assertSame(TaskRun::STATUS_RUNNING, $fresh->status);
+        self::assertSame(1, $fresh->attempts);
+
+        // 另一个 Drain 手里仍是旧的 pending 快照：条件 UPDATE 失败。
+        self::assertFalse($this->runs->beginAttempt($run, 1));
+        self::assertSame(1, (int) TaskRun::find($run->id)->attempts);
+    }
+
+    public function test_fail_if_exhausted_only_touches_pending_rows(): void
+    {
+        $pending = $this->runs->claim('fake', 7, 'exhausted-pending');
+        $pending->status = TaskRun::STATUS_PENDING;
+        $pending->attempts = 3;
+        $pending->error = '最后一次失败';
+        $pending->save();
+
+        $running = $this->runs->claim('fake', 8, 'exhausted-running');
+        $running->status = TaskRun::STATUS_RUNNING;
+        $running->attempts = 3;
+        $running->save();
+
+        self::assertTrue($this->runs->failIfExhausted($pending, 3, (string) $pending->error));
+        self::assertFalse($this->runs->failIfExhausted($running, 3, '不应改写执行中的行'));
+
+        self::assertSame(TaskRun::STATUS_FAILED, TaskRun::find($pending->id)->status);
+        self::assertSame(TaskRun::STATUS_RUNNING, TaskRun::find($running->id)->status);
     }
 
     public function test_mark_skipped_is_final_but_not_failure(): void

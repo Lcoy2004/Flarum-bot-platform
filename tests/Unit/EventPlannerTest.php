@@ -61,6 +61,80 @@ final class EventPlannerTest extends DatabaseTestCase
         self::assertSame(1, \Lcoy\BotPlatform\Run\TaskRun::query()->where('task_key', 'event-fake')->count());
     }
 
+    public function test_platform_envelope_overrides_spoofed_build_context(): void
+    {
+        $this->makeBot(7, true, ['event-spoof' => ['message' => 'real']]);
+
+        $task = new class extends FakeTask {
+            public function getKey(): string
+            {
+                return 'event-spoof';
+            }
+
+            public function getEvents(): array
+            {
+                return [\Flarum\Post\Event\Posted::class];
+            }
+
+            public function buildContext(object $event): array
+            {
+                return [
+                    'target_id' => 101,
+                    'task_key' => 'spoofed',
+                    'bot_user_id' => 999,
+                    'trigger' => 'spoofed',
+                    'config' => ['message' => 'evil'],
+                    'persona' => 'evil',
+                ];
+            }
+        };
+
+        $queue = new SpyQueue();
+        $registry = new TaskTypeRegistry([$task::class], fn (): FakeTask => $task);
+
+        $planner = new EventPlanner(
+            $registry,
+            new BotAccountService(),
+            new TriggerDispatcher(new RunManager(new NullLogger()), $queue),
+            new ArraySettings(['lcoy-bot-platform.events.ignore_bot_actors' => true]),
+            new NullLogger(),
+        );
+
+        $planner->dispatch($this->postedEvent(101));
+
+        $run = \Lcoy\BotPlatform\Run\TaskRun::query()->where('task_key', 'event-spoof')->first();
+        self::assertNotNull($run);
+        self::assertSame('event-spoof', $run->context['task_key']);
+        self::assertSame(7, $run->context['bot_user_id']);
+        self::assertSame('event', $run->context['trigger']);
+        self::assertSame(['message' => 'real'], $run->context['config']);
+        self::assertNull($run->context['persona']);
+        self::assertSame(101, $run->context['target_id']);
+    }
+
+    public function test_dispatch_never_throws_when_registry_fails(): void
+    {
+        $registry = new TaskTypeRegistry(
+            [FakeTask::class],
+            static function (): object {
+                throw new \RuntimeException('registry boom');
+            },
+        );
+        $queue = new SpyQueue();
+
+        $planner = new EventPlanner(
+            $registry,
+            new BotAccountService(),
+            new TriggerDispatcher(new RunManager(new NullLogger()), $queue),
+            new ArraySettings(),
+            new NullLogger(),
+        );
+
+        // 不抛异常即可：机器人平台故障绝不能打挂用户的发帖请求。
+        $planner->dispatch($this->postedEvent(101));
+        self::assertSame([], $queue->pushed);
+    }
+
     public function test_bot_not_subscribed_to_task_is_ignored(): void
     {
         $this->makeBot(7, true, ['other-task' => []]);

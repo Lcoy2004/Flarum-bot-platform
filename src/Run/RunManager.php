@@ -78,7 +78,7 @@ class RunManager
     /**
      * Job 开始执行：running + started_at + 累计尝试次数。
      *
-     * started_at 只记录首次开跑：队列重试不覆盖它，便于按运行记录
+     * started_at 只记录首次开跑：重试不覆盖它，便于按运行记录
      * 计算“从开跑到终态”的真实耗时。
      */
     public function markRunning(TaskRun $run, int $attempt): void
@@ -87,6 +87,53 @@ class RunManager
         $run->attempts = max($run->attempts, $attempt);
         $run->started_at ??= Carbon::now();
         $run->save();
+    }
+
+    /**
+     * 原子领取一条待执行运行（Drain 派发前调用）。
+     *
+     * 只更新仍处于 pending 且 attempts 未被别人推进的行：并发 Drain
+     * （多个 queue:work）同时看到同一条 pending 时，只有一个能成功
+     * 置为 running，另一个返回 false 并跳过，避免重复执行。
+     */
+    public function beginAttempt(TaskRun $run, int $attempt): bool
+    {
+        $now = Carbon::now();
+
+        $affected = TaskRun::query()
+            ->whereKey($run->getKey())
+            ->where('status', TaskRun::STATUS_PENDING)
+            ->where('attempts', (int) $run->attempts)
+            ->update([
+                'status' => TaskRun::STATUS_RUNNING,
+                'attempts' => max(1, $attempt),
+                'started_at' => $run->started_at ?? $now,
+                'updated_at' => $now,
+            ]);
+
+        return $affected > 0;
+    }
+
+    /**
+     * 重试次数已用尽且仍为 pending 时落终态 failed（条件更新，避免与
+     * 其他 worker 刚领取的 running 行冲突）。返回是否真的写入。
+     */
+    public function failIfExhausted(TaskRun $run, int $maxAttempts, string $reason): bool
+    {
+        $now = Carbon::now();
+
+        $affected = TaskRun::query()
+            ->whereKey($run->getKey())
+            ->where('status', TaskRun::STATUS_PENDING)
+            ->where('attempts', '>=', $maxAttempts)
+            ->update([
+                'status' => TaskRun::STATUS_FAILED,
+                'error' => $this->truncate($reason),
+                'finished_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+        return $affected > 0;
     }
 
     public function markSuccess(TaskRun $run): void
@@ -120,12 +167,12 @@ class RunManager
     }
 
     /**
-     * 一次尝试失败：记录原因但保持可重试状态（running）。
-     * 队列层面的终局失败走 markFailed()（Job::failed() 钩子）。
+     * 一次尝试失败：记录原因并回到 pending，等待下一波 Drain（或队列）
+     * 重试；attempts 保留用于重试上限判定。终局失败走 markFailed()。
      */
     public function markAttemptFailed(TaskRun $run, string $reason): void
     {
-        $run->status = TaskRun::STATUS_RUNNING;
+        $run->status = TaskRun::STATUS_PENDING;
         $run->error = $this->truncate($reason);
         $run->save();
     }

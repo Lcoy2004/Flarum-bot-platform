@@ -35,10 +35,11 @@ use Lcoy\BotPlatform\Run\TaskRun;
  * 也能稳定吃满并发；处理完一波回到库里取下一波，直到队列清空或时间预算
  * 用尽（此时再排一个 Drain 接续）。
  *
- * 重试：每条运行记录自带 attempts。Drain 在派发前先 markRunning（attempts+1，
- * 即使子进程启动失败也可计数），执行失败保持可重试状态由下一波重试；
- * 子进程异常/超时由 TaskPoolRunner 记为本次尝试失败。attempts 达到
- * MAX_ATTEMPTS 时由 Drain 落为终态 failed（保留最后一次可读错误）。
+ * 重试：每条运行记录自带 attempts。Drain 用条件 UPDATE 原子领取 pending
+ * 行（置 running、attempts+1，即使子进程启动失败也已计数）；执行失败
+ * 回到 pending 由下一波重试，子进程异常/超时由 TaskPoolRunner 记为本次
+ * 尝试失败。attempts 达到 MAX_ATTEMPTS 时由 Drain 落为终态 failed
+ * （保留最后一次可读错误）。原子领取保证多 worker 也不会重复执行同一条。
  */
 class BotDrainJob extends AbstractJob
 {
@@ -62,6 +63,14 @@ class BotDrainJob extends AbstractJob
 
     /** 单个任务的最大尝试次数（含首次）。 */
     public const MAX_ATTEMPTS = 3;
+
+    /**
+     * 每波领取量相对并发数的倍率上限：单波最坏耗时 ≈ 4 × 子进程超时（300s）
+     * = 1200s，确保一个波次不会超过 Drain 的 1500s 时间预算和 1800s Job 超时。
+     * 避免 batch_size 很大而子进程普遍卡满 300s 时整条 Drain 被 worker 杀掉，
+     * 导致未开始的任务长时间停留在 running。
+     */
+    private const MAX_ITEMS_PER_CONCURRENCY = 4;
 
     /** 单次 Drain 的时间预算（秒）：留出余量避免撞上 Job 的 1800 秒超时。 */
     private const TIME_BUDGET = 1500;
@@ -87,9 +96,11 @@ class BotDrainJob extends AbstractJob
         $runs = $container->make(RunManager::class);
         $executor = $container->make(TaskExecutor::class);
         $deadline = microtime(true) + self::TIME_BUDGET;
+        // 每波领取量再按并发倍率收敛，保证单波耗时有上界。
+        $waveLimit = min($batchSize, $concurrency * self::MAX_ITEMS_PER_CONCURRENCY);
 
         while (microtime(true) < $deadline) {
-            $items = $this->nextItems($runs, $batchSize);
+            $items = $this->nextItems($runs, $waveLimit);
 
             if ($items === []) {
                 return;
@@ -114,8 +125,10 @@ class BotDrainJob extends AbstractJob
     /**
      * 领取下一波可执行运行（按机器人权重降序、同权重按 id 升序）。
      *
-     * 顺手处理 attempts 已达上限的残留记录（例如子进程在最后一次尝试中
-     * 崩溃）：直接落终态，不再派发。若这一批全是此类记录，继续取下一批。
+     * 只领取 pending 行，并通过 RunManager::beginAttempt 做条件 UPDATE
+     * 原子抢占：并发 Drain（多个 worker）只有一个能拿走同一条运行。
+     * 顺手把 attempts 已用尽的 pending 残留落终态；若整批都被抢占/收尾，
+     * 继续查下一批直到拿到可执行记录或没有 pending。
      *
      * @return array<int, array<string, mixed>>
      */
@@ -129,7 +142,7 @@ class BotDrainJob extends AbstractJob
                     '=',
                     TaskRun::TABLE.'.bot_user_id',
                 )
-                ->whereIn(TaskRun::TABLE.'.status', [TaskRun::STATUS_PENDING, TaskRun::STATUS_RUNNING])
+                ->where(TaskRun::TABLE.'.status', TaskRun::STATUS_PENDING)
                 ->orderByDesc(BotAccount::TABLE.'.priority')
                 ->orderBy(TaskRun::TABLE.'.id')
                 ->limit($batchSize)
@@ -146,12 +159,15 @@ class BotDrainJob extends AbstractJob
                 $attempt = (int) $run->attempts + 1;
 
                 if ($attempt > self::MAX_ATTEMPTS) {
-                    $runs->markFailed($run, $this->exhaustedReason($run));
+                    $runs->failIfExhausted($run, self::MAX_ATTEMPTS, $this->exhaustedReason($run));
                     continue;
                 }
 
-                // 先在父进程记账：即使子进程启动失败/被杀，attempts 与 started_at 也已落库。
-                $runs->markRunning($run, $attempt);
+                // 原子领取：即使子进程启动失败/被杀，attempts 与 started_at 也已落库。
+                if (! $runs->beginAttempt($run, $attempt)) {
+                    // 已被其他并发 Drain 抢走：跳过，不重复执行。
+                    continue;
+                }
 
                 $context = is_array($run->context) ? $run->context : [];
 
@@ -160,10 +176,12 @@ class BotDrainJob extends AbstractJob
                     'bot_user_id' => (int) $run->bot_user_id,
                     'run_id' => (int) $run->id,
                     'attempt' => $attempt,
-                    'context' => $context + [
+                    'context' => array_merge($context, [
+                        'task_key' => (string) $run->task_key,
+                        'bot_user_id' => (int) $run->bot_user_id,
                         'run_id' => (int) $run->id,
                         'dedupe_key' => (string) $run->dedupe_key,
-                    ],
+                    ]),
                 ];
             }
 
@@ -171,25 +189,36 @@ class BotDrainJob extends AbstractJob
                 return $items;
             }
 
-            // 本批全是被判为重试耗尽的记录：继续查下一批，直到没有可执行记录。
+            // 本批全是重试耗尽或已被抢占的记录：继续查下一批。
         }
     }
 
     /**
-     * 本波执行结束后，把 attempts 已用尽且仍未终态的记录落为 failed。
+     * 本波执行结束后，把 attempts 已用尽且仍为 pending 的记录落为 failed。
+     * running 行可能正被其他 worker 执行，绝不抢改。
      *
      * @param array<int, array<string, mixed>> $items
      */
     private function finalizeExhausted(RunManager $runs, array $items): void
     {
         foreach ($items as $item) {
-            $run = TaskRun::find((int) ($item['run_id'] ?? 0));
-
-            if ($run === null || $run->isFinal() || (int) $run->attempts < self::MAX_ATTEMPTS) {
+            // 本波未到最大尝试次数的任务不可能耗尽：省去逐条的 SELECT。
+            if ((int) ($item['attempt'] ?? 0) < self::MAX_ATTEMPTS) {
                 continue;
             }
 
-            $runs->markFailed($run, $this->exhaustedReason($run));
+            $run = TaskRun::find((int) ($item['run_id'] ?? 0));
+
+            if (
+                $run === null
+                || $run->isFinal()
+                || $run->status !== TaskRun::STATUS_PENDING
+                || (int) $run->attempts < self::MAX_ATTEMPTS
+            ) {
+                continue;
+            }
+
+            $runs->failIfExhausted($run, self::MAX_ATTEMPTS, $this->exhaustedReason($run));
         }
     }
 
@@ -205,7 +234,7 @@ class BotDrainJob extends AbstractJob
     private function hasExecutable(): bool
     {
         return TaskRun::query()
-            ->whereIn('status', [TaskRun::STATUS_PENDING, TaskRun::STATUS_RUNNING])
+            ->where('status', TaskRun::STATUS_PENDING)
             ->exists();
     }
 }

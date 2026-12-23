@@ -75,7 +75,8 @@ class TaskRun extends AbstractModel
     }
 
     /**
-     * 是否可被 Job 接手执行（尚未开始，或处于可重试的执行中）。
+     * 是否可被执行器接手执行：pending（待执行或等待重试），以及历史
+     * Job 直接投递时尚未终态的 running。
      */
     public function isExecutable(): bool
     {

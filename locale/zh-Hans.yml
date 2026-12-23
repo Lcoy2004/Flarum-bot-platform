@@ -12,11 +12,11 @@ lcoy-bot-platform:
       section_schedule: 调度心跳
       section_schedule_help: 心跳由系统 cron 驱动 `php flarum schedule:run`，只判断到期并入队，任务执行在队列 worker 中完成。
       section_throughput: 并发与吞吐
-      section_throughput_help: 面向大规模任务：一次触发的任务按批拆分成多个队列 Job（多个 `queue:work` 可并行消费），每个批次内再并发执行子进程。
-      batch_size_label: 每个队列 Job 的任务数
-      batch_size_help: 一次触发命中大量机器人时，按该数量把任务切分成多个队列 Job（1..200，默认 20）。调小 → 多个 worker 更容易并行、失败隔离更细；调大 → 队列开销更少。
-      concurrency_label: 批次内并发子进程数
-      concurrency_help: 单个批次 Job 同时启动的 PHP 子进程数（1..16，默认 4）。调大需相应增加服务器 CPU 与内存。
+      section_throughput_help: 单 worker 即可并发：所有触发只排入一个统一 Drain Job，Drain 从数据库按权重领取可执行运行（每波最多 batch_size 条），再交共享子进程池并发执行。
+      batch_size_label: 每波 Drain 领取任务数
+      batch_size_help: Drain 每次从运行记录领取的待执行任务上限（1..200，默认 20）。实际每波还受 4×并发数 上限约束，确保单波不会超出 Drain 时间预算；调大 → 单波吞吐更高，调小 → 波次更细。
+      concurrency_label: 并发执行子进程数
+      concurrency_help: 共享子进程池同时启动的 PHP 子进程数（1..16，默认 4）。单 worker 也能并行；调大需相应增加服务器 CPU 与内存。
       section_reliability: 运行记录与自愈
       section_reliability_help: 运行记录的保留策略，以及 worker 崩溃后卡死记录的清扫阈值。
       section_events: 事件触发

@@ -139,7 +139,7 @@ final class BotTaskJobTest extends DatabaseTestCase
         $underlying = $this->fakeQueueJob();
         $job->setJob($underlying);
 
-        // 第一次尝试：异常抛回队列（可重试），行保持 running。
+        // 第一次尝试：异常抛回队列（可重试），行回到 pending。
         try {
             $job->handle($this->container);
             self::fail('执行异常必须抛回队列');
@@ -148,7 +148,7 @@ final class BotTaskJobTest extends DatabaseTestCase
         }
 
         $run = TaskRun::find($run->id);
-        self::assertSame(TaskRun::STATUS_RUNNING, $run->status);
+        self::assertSame(TaskRun::STATUS_PENDING, $run->status);
         self::assertSame(1, $run->attempts);
         self::assertStringContainsString('故意失败', (string) $run->error);
 

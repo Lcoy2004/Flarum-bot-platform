@@ -12,11 +12,11 @@ lcoy-bot-platform:
       section_schedule: Scheduler heartbeat
       section_schedule_help: The heartbeat is driven by the system cron via `php flarum schedule:run`; it only decides what is due and enqueues it. Tasks run in the queue worker.
       section_throughput: Concurrency & throughput
-      section_throughput_help: 'Built for large fleets: one trigger is split into multiple queue jobs by batch size (parallelised across `queue:work` processes), and each batch runs its tasks in concurrent child processes.'
-      batch_size_label: Tasks per queue job
-      batch_size_help: When one trigger hits many bots, tasks are split into queue jobs of this size (1..200, default 20). Smaller → easier parallelism across workers and finer failure isolation; larger → less queue overhead.
-      concurrency_label: Concurrent child processes per batch
-      concurrency_help: How many PHP child processes one batch job runs at once (1..16, default 4). Raise it only if the server has the CPU and memory to spare.
+      section_throughput_help: 'One worker is enough for concurrency: every trigger enqueues a single unified Drain job, which claims runnable records from the database by bot weight (up to batch_size per wave) and fans them out to a shared child-process pool.'
+      batch_size_label: Tasks claimed per drain wave
+      batch_size_help: Maximum runnable records one drain wave claims (1..200, default 20). Each wave is also capped at 4 × concurrency so it stays within the drain time budget; larger → higher throughput per wave, smaller → finer waves.
+      concurrency_label: Concurrent child processes
+      concurrency_help: How many PHP child processes the shared pool runs at once (1..16, default 4). One worker can already run in parallel; raise it only if the server has the CPU and memory to spare.
       section_reliability: Run records & self-healing
       section_reliability_help: How long run records are kept, and when a stuck record is swept as failed after a worker crash.
       section_events: Event triggers

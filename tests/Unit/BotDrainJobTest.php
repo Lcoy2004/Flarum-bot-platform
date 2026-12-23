@@ -115,6 +115,30 @@ final class BotDrainJobTest extends DatabaseTestCase
         self::assertSame(TaskRun::STATUS_SUCCESS, TaskRun::find($high->id)->status);
     }
 
+    public function test_wave_size_is_capped_by_concurrency_multiplier(): void
+    {
+        $this->makeBot(7, true, ['demo' => []]);
+        $this->bindRegistry(new FakeTask('demo'));
+        $this->settings->set(BotDrainJob::BATCH_SIZE_KEY, 20);
+        $this->settings->set(BotDrainJob::CONCURRENCY_KEY, 1);
+
+        for ($i = 1; $i <= 5; $i++) {
+            $this->claim('demo', 7, ['task_key' => 'demo', 'bot_user_id' => 7, 'config' => [], 'n' => $i]);
+        }
+
+        $runner = $this->fakeRunner();
+        $this->container->instance(TaskPoolRunner::class, $runner);
+        $runner->executor = $this->container->make(TaskExecutor::class);
+
+        (new BotDrainJob())->handle($this->container);
+
+        // 并发 1 时每波最多领取 4×1=4 条：首波走并发池，剩余 1 条下一波内联。
+        self::assertCount(1, $runner->calls);
+        self::assertSame(4, $runner->calls[0]['count']);
+        self::assertSame(1, $runner->calls[0]['concurrency']);
+        self::assertSame(5, TaskRun::query()->where('status', TaskRun::STATUS_SUCCESS)->count());
+    }
+
     public function test_retryable_failure_retries_until_attempts_exhausted(): void
     {
         $this->makeBot(7, true, ['flaky' => []]);
@@ -185,7 +209,7 @@ final class BotDrainJobTest extends DatabaseTestCase
         $this->bindRegistry(new FakeTask('demo'));
 
         $run = $this->claim('demo', 7, ['task_key' => 'demo', 'bot_user_id' => 7, 'config' => []]);
-        $run->status = TaskRun::STATUS_RUNNING;
+        $run->status = TaskRun::STATUS_PENDING;
         $run->attempts = BotDrainJob::MAX_ATTEMPTS;
         $run->error = '上次失败原因';
         $run->save();
@@ -196,6 +220,24 @@ final class BotDrainJobTest extends DatabaseTestCase
         self::assertSame(TaskRun::STATUS_FAILED, $run->status);
         self::assertSame('上次失败原因', $run->error);
         self::assertEmpty(FakeTask::$executed, '重试次数已用尽时不应再次执行');
+    }
+
+    public function test_running_row_is_not_claimed_by_another_drain(): void
+    {
+        $this->makeBot(7, true, ['demo' => []]);
+        $this->bindRegistry(new FakeTask('demo'));
+
+        $run = $this->claim('demo', 7, ['task_key' => 'demo', 'bot_user_id' => 7, 'config' => []]);
+        $run->status = TaskRun::STATUS_RUNNING;
+        $run->attempts = 1;
+        $run->save();
+
+        (new BotDrainJob())->handle($this->container);
+
+        $run = TaskRun::find($run->id);
+        self::assertSame(TaskRun::STATUS_RUNNING, $run->status);
+        self::assertSame(1, $run->attempts);
+        self::assertEmpty(FakeTask::$executed, '已被其他 worker 领取的运行不能被重复执行');
     }
 
     private function bindRegistry(FakeTask|NoopTask $task): void

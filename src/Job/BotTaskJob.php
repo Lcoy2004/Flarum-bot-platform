@@ -27,8 +27,8 @@ use Lcoy\BotPlatform\Run\TaskRun;
  * 模型在 handle() 里重新解析（队列 worker 是长驻进程，旧模型对象
  * 本身就是陈旧数据）。
  *
- * 多个机器人同时被同一触发唤醒时，TriggerDispatcher 会把它们合并为
- * BotTaskBatchJob 在代码层并发执行；本类负责单任务路径。
+ * 历史兼容：当前触发链路已统一改走 BotDrainJob（从运行记录领取并
+ * 由 TaskPoolRunner 并发执行），本类仅保留给旧 createJob() 调用方。
  */
 class BotTaskJob extends AbstractJob
 {

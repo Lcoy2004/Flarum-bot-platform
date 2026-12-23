@@ -111,7 +111,7 @@ return [
         ->default('lcoy-bot-platform.runs.retention_days', 30)
         ->default('lcoy-bot-platform.stale.minutes', 120)
         ->default('lcoy-bot-platform.events.ignore_bot_actors', true)
-        // 大规模调度：每个队列 Job 的任务数（分块并行/隔离重试）与批次内并发子进程数。
+        // 并发与吞吐：每波 Drain 领取任务数、共享子进程池并发数。
         ->default('lcoy-bot-platform.dispatch.batch_size', 20)
         ->default('lcoy-bot-platform.dispatch.concurrency', 4),
 

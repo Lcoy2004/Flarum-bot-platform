@@ -79,18 +79,18 @@ class AccountsController implements RequestHandlerInterface
             return Json::respond(['error' => '缺少有效的 userId。'], 422);
         }
 
-        // 新注册走 BotRegistrar：拒绝管理员账号、自动入组——与面板同一防线。
-        if (! BotAccount::query()->where('user_id', $userId)->exists()) {
-            [, $error] = $this->registrar->register($userId);
+        $existing = BotAccount::query()->where('user_id', $userId)->first();
 
-            if ($error !== null) {
-                return Json::respond(['error' => $error], 422);
-            }
-        }
-
-        $isEnabled = (bool) ($body['isEnabled'] ?? true);
-        $persona = $body['persona'] ?? null;
-        $taskConfig = $body['taskConfig'] ?? [];
+        // 更新已有账号时只覆盖传入字段，省略的字段保持原值；新建用默认值。
+        $isEnabled = array_key_exists('isEnabled', $body)
+            ? (bool) $body['isEnabled']
+            : ($existing !== null ? (bool) $existing->is_enabled : true);
+        $persona = array_key_exists('persona', $body)
+            ? (is_string($body['persona']) ? $body['persona'] : null)
+            : $existing?->persona;
+        $taskConfig = array_key_exists('taskConfig', $body)
+            ? $body['taskConfig']
+            : ($existing !== null ? (array) ($existing->task_config ?? []) : []);
         $priority = null;
 
         // priority 可省略：新建默认 50，更新保持原值。
@@ -116,6 +116,16 @@ class AccountsController implements RequestHandlerInterface
         foreach ($taskConfig as $key => $value) {
             if (! is_string($key) || ! is_array($value)) {
                 return Json::respond(['error' => 'taskConfig 的每个值都必须是数组（键为任务 key）。'], 422);
+            }
+        }
+
+        // 先完成全部入参校验再注册：避免后续校验失败时已留下半成品账号。
+        // 新注册走 BotRegistrar：拒绝管理员账号、自动入组——与面板同一防线。
+        if ($existing === null) {
+            [, $error] = $this->registrar->register($userId);
+
+            if ($error !== null) {
+                return Json::respond(['error' => $error], 422);
             }
         }
 

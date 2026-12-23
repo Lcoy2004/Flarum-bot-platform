@@ -34,6 +34,9 @@ class TaskPoolRunner
     /** 单个任务子进程的执行上限（秒）。 */
     public const CHILD_TIMEOUT = 300;
 
+    /** 子进程状态轮询间隔（微秒）：20ms 兼顾低延迟与低 CPU 占用。 */
+    private const POLL_INTERVAL_US = 20_000;
+
     public function __construct(
         private readonly Paths $paths,
         private readonly RunManager $runs,
@@ -65,9 +68,18 @@ class TaskPoolRunner
                 $item = array_shift($pending);
                 $attempt = max(1, (int) ($item['attempt'] ?? $defaultAttempt));
 
+                try {
+                    $process = $this->spawn($php, $flarum, $base, $item, $attempt);
+                } catch (\Throwable $e) {
+                    // 子进程启动失败只记本条尝试失败，不拖垮整波其他任务。
+                    $this->recordChildFailure($item, '任务执行子进程启动失败：'.$e->getMessage());
+                    $failures++;
+                    continue;
+                }
+
                 $running[] = [
                     'item' => $item,
-                    'process' => $this->spawn($php, $flarum, $base, $item, $attempt),
+                    'process' => $process,
                     'startedAt' => microtime(true),
                     'timedOut' => false,
                 ];
@@ -128,7 +140,7 @@ class TaskPoolRunner
             unset($entry);
 
             if (! $finishedAny) {
-                usleep(100_000);
+                usleep(self::POLL_INTERVAL_US);
             }
         }
 

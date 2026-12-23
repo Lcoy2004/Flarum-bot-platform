@@ -407,8 +407,8 @@
             <b>{{ $settings['staleMinutes'] }} 分钟</b>
         </div>
         <div class="BpStatusItem">
-            <span>并发 / 批量</span>
-            <b>{{ $settings['concurrency'] }} 并发 · {{ $settings['batchSize'] }} / 批</b>
+            <span>并发 / 吞吐</span>
+            <b>{{ $settings['concurrency'] }} 并发 · 每波 {{ $settings['batchSize'] }}</b>
         </div>
         <div class="BpStatusItem">
             <span>忽略机器人自触发</span>
@@ -747,8 +747,8 @@
 
             var spacer = el('span', 'BpSpacer');
 
-            // 调度权重 1..100：同一批触发的多个机器人中，权重大者先占用
-            // 并发槽位（批次 Job 内按此降序启动子进程），同权重保持触发顺序。
+            // 调度权重 1..100：Drain 每波按此降序领取运行，权重大者
+            // 优先占用并发槽位，同权重保持触发顺序。
             var priority = document.createElement('input');
             priority.type = 'number';
             priority.min = '1';

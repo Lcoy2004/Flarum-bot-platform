@@ -116,6 +116,42 @@ final class TriggerDispatcherTest extends DatabaseTestCase
         self::assertSame(1, TaskRun::query()->count());
     }
 
+    public function test_non_scalar_context_is_rejected_without_claim(): void
+    {
+        $bot = $this->makeBot(7, true, null);
+        $queue = new SpyQueue();
+        [$dispatcher, $type] = $this->dispatcher($queue);
+
+        $result = $dispatcher->enqueue(
+            $type,
+            $bot,
+            ['task_key' => 'fake', 'bot_user_id' => 7, 'config' => ['bad' => new \stdClass()]],
+            'fake|7|obj-1',
+        );
+
+        self::assertSame(DispatchResult::INVALID, $result->status);
+        self::assertStringContainsString('标量', (string) $result->reason);
+        self::assertSame([], $queue->pushed);
+        self::assertSame(0, TaskRun::query()->count());
+    }
+
+    public function test_platform_dedupe_key_overrides_context_value(): void
+    {
+        $bot = $this->makeBot(7, true, null);
+        [$dispatcher, $type] = $this->dispatcher(new SpyQueue());
+
+        $dispatcher->enqueue(
+            $type,
+            $bot,
+            ['task_key' => 'fake', 'bot_user_id' => 7, 'dedupe_key' => 'spoofed'],
+            'fake|7|real',
+        );
+
+        $run = TaskRun::query()->where('dedupe_key', 'fake|7|real')->first();
+        self::assertNotNull($run);
+        self::assertSame('fake|7|real', $run->context['dedupe_key']);
+    }
+
     public function test_invalid_context_never_claims(): void
     {
         $bot = $this->makeBot(7, true, null);

@@ -32,9 +32,9 @@ use Lcoy\BotPlatform\Job\BotTaskJob;
  *              然后 execute($context, $actor) 完成实际动作
  *
  * 约束：
- *  - buildContext() 返回的数组必须只含标量/嵌套标量数组（可安全序列化
- *    进队列 payload，绝不允许放模型对象）；
- *  - execute() 必须以传入的 $actor 走 Flarum 原生授权与命令总线，禁止
+ *  - buildContext() 返回的数组必须只含标量/嵌套标量数组（会存入运行记录
+ *    context 并在需要时传给子进程，绝不允许放模型对象）；
+ *  - execute() 必须以传入的 $actor 走 Flarum 原生授权与 API，禁止
  *    绕过 Gate 直接写库。
  */
 interface BotTaskType
@@ -86,9 +86,8 @@ interface BotTaskType
     public function getConfigSchema(): array;
 
     /**
-     * 把触发上下文（含平台信封字段 bot_user_id / run_id / dedupe_key、
-     * cron 的 occurrence 与 config、事件的 buildContext 产物）封装为
-     * 队列 Job。默认实现见 AbstractBotTaskType，几乎无需覆盖。
+     * 把触发上下文封装为队列 Job（历史兼容：统一 Drain 链路直接从运行
+     * 记录重建上下文，不再调用本方法）。默认实现见 AbstractBotTaskType。
      */
     public function createJob(array $context): BotTaskJob;
 
@@ -121,9 +120,9 @@ interface BotTaskType
 
     /**
      * 以机器人账号（$actor）实际执行任务。抛出异常即本次尝试失败，
-     * 交由队列按策略重试；成功则正常返回。
+     * 记录后可重试（最多 3 次尝试）；成功则正常返回。
      *
-     * 执行必须走 Flarum 原生命令总线/Gate（以 $actor 为 actor），
+     * 执行必须走 Flarum 原生 API / Gate（以 $actor 为 actor），
      * 不得绕过授权直接写数据库。
      */
     public function execute(array $context, User $actor): void;

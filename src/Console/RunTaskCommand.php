@@ -17,7 +17,7 @@ use Flarum\Console\AbstractCommand;
 use Lcoy\BotPlatform\Run\TaskExecutor;
 
 /**
- * 内部隐藏命令：由 BotTaskBatchJob 以独立子进程并发执行单个机器人任务。
+ * 内部隐藏命令：由 TaskPoolRunner 以独立子进程并发执行单个机器人任务。
  * 不属于用户日常使用的命令（不出现在 php flarum list 中）。
  */
 class RunTaskCommand extends AbstractCommand

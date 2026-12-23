@@ -94,7 +94,17 @@ class TriggerDispatcher
             $context = $entry['context'];
             $dedupeKey = $entry['dedupe_key'];
 
-            // 平台级信封校验 + 任务级校验：失败不占用，原因原样交还调用方。
+            // 平台级约束：上下文只能是标量/嵌套标量数组（入库 JSON、跨进程传递）。
+            if (! self::isScalarContext($context)) {
+                $results[$index] = new DispatchResult(
+                    DispatchResult::INVALID,
+                    '任务上下文只能包含标量或嵌套标量数组（不允许对象/资源）。',
+                );
+
+                continue;
+            }
+
+            // 任务级校验：失败不占用，原因原样交还调用方。
             if ($error = $type->validateContext($context)) {
                 $results[$index] = new DispatchResult(DispatchResult::INVALID, $error);
 
@@ -102,7 +112,8 @@ class TriggerDispatcher
             }
 
             // 完整执行上下文存入运行记录（仅标量/嵌套标量数组），供 Drain Job 重建。
-            $storedContext = $context + ['dedupe_key' => $dedupeKey];
+            // 平台字段覆盖任务上下文同名键，避免 buildContext 偶然/恶意覆盖信封。
+            $storedContext = array_merge($context, ['dedupe_key' => $dedupeKey]);
 
             // 原子占用：撞 dedupe_key 唯一索引 = 已被占用/执行过，幂等跳过。
             $run = $this->runs->claim(
@@ -150,5 +161,31 @@ class TriggerDispatcher
 
             throw $e;
         }
+    }
+
+    /**
+     * 校验上下文只含标量或嵌套标量数组（null 允许；非有限浮点拒绝）。
+     */
+    private static function isScalarContext(array $context): bool
+    {
+        foreach ($context as $value) {
+            if (is_array($value)) {
+                if (! self::isScalarContext($value)) {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (is_float($value) && ! is_finite($value)) {
+                return false;
+            }
+
+            if ($value !== null && ! is_scalar($value)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

@@ -19,8 +19,8 @@ use Lcoy\BotPlatform\Capability\CapabilityGuard;
 use Lcoy\BotPlatform\Task\TaskTypeRegistry;
 
 /**
- * 单个任务实例的执行内核：内联执行（单机器人 Job）与子进程执行
- * （BotTaskBatchJob 并行子进程）共用同一份逻辑，保证授权、状态机与
+ * 单个任务实例的执行内核：内联执行（单任务/单条 Drain）与子进程执行
+ * （TaskPoolRunner 并发池）共用同一份逻辑，保证授权、状态机与
  * 错误语义完全一致。
  */
 class TaskExecutor
@@ -71,7 +71,13 @@ class TaskExecutor
             return null;
         }
 
-        $this->runs->markRunning($run, max(1, $attempt));
+        $attempt = max(1, $attempt);
+
+        // Drain 已在父进程原子领取过（running 且 attempts 已记），此处只补
+        // 历史 Job 直接投递的场景，避免每个任务多一次无意义的 UPDATE。
+        if ($run->status !== TaskRun::STATUS_RUNNING || (int) $run->attempts < $attempt) {
+            $this->runs->markRunning($run, $attempt);
+        }
 
         $context = is_array($item['context'] ?? null) ? $item['context'] : [];
 
@@ -89,7 +95,7 @@ class TaskExecutor
 
             return null;
         } catch (\Throwable $e) {
-            // 可重试失败：记录原因但保持 running；重试耗尽由 Job::failed() 落终态。
+            // 可重试失败：记录原因并回到 pending，等待下一波 Drain / 队列重试。
             $this->runs->markAttemptFailed($run, self::renderError($e));
 
             return $e;

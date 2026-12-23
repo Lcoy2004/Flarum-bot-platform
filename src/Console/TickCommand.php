@@ -61,7 +61,7 @@ class TickCommand extends AbstractCommand
         $this
             ->setName('bot-platform:tick')
             ->setDescription('机器人平台心跳：判断到期任务并入队（不执行）')
-            ->addOption('dry-run', null, InputOption::VALUE_NONE, '只打印将要入队的触发，不占用不入队');
+            ->addOption('dry-run', null, InputOption::VALUE_NONE, '只打印将要入队的触发，不占用、不入队、不改变任何状态');
     }
 
     protected function fire(): int
@@ -75,10 +75,10 @@ class TickCommand extends AbstractCommand
 
         $now = Carbon::now();
 
-        // 清扫与注册表无关，始终执行：worker 崩溃留下的卡死记录
-        // 不应因为“没有 cron 任务”而永远无人回收。
+        // 清扫与注册表无关，正常 tick 始终执行：worker 崩溃留下的卡死记录
+        // 不应因为“没有 cron 任务”而永远无人回收。dry-run 必须保持只读。
         $staleMinutes = max(1, (int) $this->settings->get('lcoy-bot-platform.stale.minutes', 120));
-        $swept = $this->runs->sweepStale($staleMinutes, $now);
+        $swept = $dryRun ? 0 : $this->runs->sweepStale($staleMinutes, $now);
 
         if ($this->registry->isEmpty() || $this->registry->scheduled() === []) {
             $this->rememberTick($now, $dryRun);
@@ -135,7 +135,7 @@ class TickCommand extends AbstractCommand
         }
 
         if ($entries !== []) {
-            // 本 tick 命中的所有机器人合并为一个批次 Job，内部并发执行。
+            // 本 tick 命中的所有机器人合并排入一个统一 Drain Job，内部并发执行。
             $results = $this->dispatcher->enqueueBatch($entries);
 
             foreach ($results as $result) {
@@ -150,9 +150,9 @@ class TickCommand extends AbstractCommand
         $this->info(sprintf(
             'tick 完成：入队 %d 个任务实例，%s。上次 tick：%s。%s',
             $enqueued,
-            $swept > 0 ? sprintf('清扫 %d 条卡死记录', $swept) : '无需清扫',
+            $dryRun ? '跳过清扫' : ($swept > 0 ? sprintf('清扫 %d 条卡死记录', $swept) : '无需清扫'),
             $lastTick->format('Y-m-d H:i:s'),
-            $dryRun ? '（dry-run：未占用、未入队、未推进 last-tick）' : '',
+            $dryRun ? '（dry-run：未占用、未入队、未清扫、未推进 last-tick）' : '',
         ));
 
         return 0;

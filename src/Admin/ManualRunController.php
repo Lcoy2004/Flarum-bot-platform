@@ -107,7 +107,7 @@ class ManualRunController implements RequestHandlerInterface
         }
 
         try {
-            // 多个目标机器人合并为一个批次 Job，内部并发执行。
+            // 多个目标机器人合并排入一个统一 Drain Job，由 Drain 内部并发执行。
             $results = $this->dispatcher->enqueueBatch($entries);
         } catch (\Throwable $e) {
             return Json::respond(['ok' => false, 'error' => '入队失败：'.$e->getMessage()], 500);

@@ -149,16 +149,17 @@ curl -s -H "Authorization: Token <管理员 token>" https://your-forum/api/bot-p
 ### 4.3 状态流转
 
 ```
-pending ──markRunning──▶ running ──markSuccess──▶ success
+pending ──beginAttempt──▶ running ──markSuccess──▶ success
                             │
-                            ├──markAttemptFailed──▶ running（记录 error，attempts 保留，等待重试）
+                            ├──markAttemptFailed──▶ pending（记录 error，attempts 保留，等待下一波重试）
                             ├──CapabilityDenied───▶ failed（终态：重试无意义）
                             ├──attempts 用尽（Drain）▶ failed
                             ├──markSkipped────────▶ skipped（终态：账号禁用/不存在）
                             └──sweepStale─────────▶ failed（pending/running 超过 stale.minutes）
 ```
 
-- **可重试**仅指普通异常：保持 `running` 并写入 `error`，下一波 Drain 自动重试；达到 `MAX_ATTEMPTS = 3` 次落终态 `failed`。重试时平台跳过已终态的运行。
+- **可重试**仅指普通异常：回到 `pending` 并写入 `error`，下一波 Drain 自动重试；达到 `MAX_ATTEMPTS = 3` 次落终态 `failed`。重试时平台跳过已终态的运行。
+- 领取用条件 UPDATE 原子抢占（`pending` → `running` 且 `attempts+1`），多个 `queue:work` 并发时同一条运行也只会被一个 worker 执行。
 - **权限拒绝是终态**：`CapabilityDenied` 直接 `failed`，不会重试。
 - **卡死清扫**：每次 tick 把 `pending`/`running` 超过 `stale.minutes`（默认 120）的记录批量标记 `failed`（worker 崩溃自愈）。
 - **修剪**：每日 03:30 删除终态且超过 `runs.retention_days`（默认 30 天）的记录。
@@ -317,13 +318,14 @@ php flarum bot-platform:tick             # 手动执行一次
 
 ### 6.2 并发与队列（统一 Drain）
 
-- **单 worker 即可并发**：所有触发只负责 claim 运行记录（完整上下文存入 `context` 列）并排入一个 `BotDrainJob`；Drain 从数据库领取全部 `pending`/`running` 运行，按机器人权重降序，每波最多 `dispatch.batch_size`（默认 20，1..200）条。无论任务来自 cron / 事件 / 手动，单 `php flarum queue:work` 都能并行处理。
+- **单 worker 即可并发**：所有触发只负责 claim 运行记录（完整上下文存入 `context` 列）并排入一个 `BotDrainJob`；Drain 从数据库领取 `pending`（含等待重试）运行，按机器人权重降序，每波最多 `dispatch.batch_size`（默认 20，1..200）条，实际再受 `4 × concurrency` 上限约束。无论任务来自 cron / 事件 / 手动，单 `php flarum queue:work` 都能并行处理。
+- **原子领取**：Drain 用条件 UPDATE（`pending` → `running`、`attempts+1`）抢占每条运行；多个 `queue:work` 并发时同一条运行也只会被一个 worker 执行（`running` 行不会被别的 Drain 抢走）。
 - **波内并发**：单条任务在当前进程内联执行，省去子进程开销；多条任务交共享子进程池 `Run\TaskPoolRunner`，以最多 `dispatch.concurrency`（默认 4，1..16）个独立 PHP 子进程执行（`php flarum bot-platform:run-task`，隐藏命令）；单任务子进程超时 300 秒。
 - **持续清空**：Drain 处理完一波继续取下一波，直到库里没有可执行运行。单次 Drain 时间预算 25 分钟（1500 秒，小于 Job 30 分钟超时）；用尽且仍有积压时会再排一个 Drain 接续。
 - **权重排序**：`priority` `1..100` 越大越先占并发槽位；同权重按运行记录 ID 保持触发顺序。
 - **幂等空转**：每次触发都排 Drain 是安全的；多余的 Drain 发现没有可执行记录会立即退出。
 - 入队失败时本批已占用的记录全部释放（下一窗口可补跑）。
-- 起多个 `queue:work` 也能横向扩展；但单 worker 已能吃满并发。
+- 起多个 `queue:work` 也能横向扩展（原子领取保证不重复）；但单 worker 已能吃满并发。
 
 | 场景 | 建议 |
 |---|---|
@@ -385,7 +387,9 @@ public function buildContext(object $event): array
 | 事件（默认） | `<task_key>|<bot_user_id>|<event>|<target_id>`（同机器人同目标只一次；按天等需求请覆盖 `dedupeKey()`） |
 | 手动 | `<task_key>|<bot_user_id>|manual|<Y-m-d H:i:s>|<8 位随机 hex>` |
 
-任务级重试由 Drain 按运行记录 `attempts` 计数（`MAX_ATTEMPTS = 3`，含首次）：可重试失败保持 `running` 并保留 `error`，下一波 Drain 自动重试；达到上限落终态 `failed` 并保留最近一次可读错误。子进程以退出码 `75` 表示可重试（`RunTaskCommand::EXIT_RETRYABLE`），非 0/75 退出码与 300 秒超时记为本次尝试失败。权限拒绝、未知任务类型直接终态 `failed`；账号禁用/不存在 `skipped`。`BotDrainJob` 自身的 `$tries = 3` 只是队列层兜底。
+任务级重试由 Drain 按运行记录 `attempts` 计数（`MAX_ATTEMPTS = 3`，含首次）：可重试失败回到 `pending` 并保留 `error`，下一波 Drain 自动重试；达到上限落终态 `failed` 并保留最近一次可读错误。子进程以退出码 `75` 表示可重试（`RunTaskCommand::EXIT_RETRYABLE`），非 0/75 退出码与 300 秒超时记为本次尝试失败。权限拒绝、未知任务类型直接终态 `failed`；账号禁用/不存在 `skipped`。`BotDrainJob` 自身的 `$tries = 3` 只是队列层兜底。
+
+事件触发时平台信封字段（`task_key`/`bot_user_id`/`trigger`/`config`/`persona`/`run_id`/`dedupe_key`）优先于 `buildContext()` 返回的同名键；上下文只接受标量/嵌套标量数组，含对象会被拒绝且不占用。
 
 ---
 
@@ -455,7 +459,7 @@ public function buildContext(object $event): array
 |---|---|---|
 | `lcoy-bot-platform.tick.enabled` | `true` | tick 总开关；关闭后不规划不入队，也不做清扫 |
 | `lcoy-bot-platform.tick.frequency` | `minute` | `minute`/`5min`/`10min`/`15min`/`30min`/`hour` |
-| `lcoy-bot-platform.dispatch.batch_size` | `20` | 每波 Drain 领取任务数（1..200）；按权重排序后领取 |
+| `lcoy-bot-platform.dispatch.batch_size` | `20` | 每波 Drain 领取任务数（1..200，实际不超过 4×并发数）；按权重排序后领取 |
 | `lcoy-bot-platform.dispatch.concurrency` | `4` | 共享子进程池并发数（1..16） |
 | `lcoy-bot-platform.runs.retention_days` | `30` | 终态记录保留天数 |
 | `lcoy-bot-platform.stale.minutes` | `120` | 卡死清扫阈值（分钟） |
@@ -554,7 +558,8 @@ grep -h "bot-platform" storage/logs/*.log | tail -20   # demo-noop 每次执行�
 6. **tick 轻薄**：停机恢复只补最新实例；计划计算 O(1)。
 7. **失败分级**：权限拒绝终态；异常可重试；账号禁用 `skipped`。
 8. **每次内部 API 请求使用 actor 副本**：防止扩展序列化器给 actor 挂上计算属性、在后续保存时被当作列写回（实测 fof/upload + byobu 触发过）。
-9. **单 worker 即可并发**：所有触发收敛为一个幂等 Drain Job，从库里统一领取可执行运行 + 共享子进程池；`batch_size`/`concurrency` 可调，多起 worker 也能横向扩展。
+9. **单 worker 即可并发**：所有触发收敛为一个幂等 Drain Job，从库里统一领取可执行运行 + 共享子进程池；`batch_size`/`concurrency` 可调，多起 worker 也能横向扩展（条件 UPDATE 原子领取，不重复执行）。
+10. **事件监听绝不拖垮请求**：事件规划全过程捕获异常、日志通道失败也吞掉；平台故障只影响机器人任务。信封字段由平台覆盖，`buildContext()` 无法伪造身份或配置。
 
 ---
 
@@ -565,7 +570,7 @@ cd vendor/lcoy/bot-platform
 php ../../bin/phpunit
 ```
 
-全部用例使用内存 SQLite 与替身，不触碰论坛数据库。覆盖：任务注册与 key 冲突、cron 规划（含停机只补最新与当刻不重复）、事件入队与防级联、原子占用/状态流转/清扫/修剪、能力守卫真实 Gate 链路、统一 Drain（单条内联、多条共享池按权重、重试上限、权限拒绝、禁用跳过）、payload 仅标量、权重归一化、触发入队与失败释放、机器人注册防线与分组自动维护、运行统计。
+全部用例使用内存 SQLite 与替身，不触碰论坛数据库。覆盖：任务注册与 key 冲突、cron 规划（含停机只补最新与当刻不重复）、事件入队与防级联（含信封覆盖与异常隔离）、原子占用/状态流转/清扫/修剪、能力守卫真实 Gate 链路、统一 Drain（单条内联、多条共享池按权重、重试上限、权限拒绝、禁用跳过、并发领取不重复）、payload 仅标量、上下文标量校验、权重归一化、触发入队与失败释放、机器人注册防线与分组自动维护、运行统计。
 
 ---
 
