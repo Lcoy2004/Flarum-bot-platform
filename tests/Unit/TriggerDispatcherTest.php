@@ -1,0 +1,181 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Lcoy\BotPlatform\Tests\Unit;
+
+use Lcoy\BotPlatform\Job\BotDrainJob;
+use Lcoy\BotPlatform\Run\DispatchResult;
+use Lcoy\BotPlatform\Run\RunManager;
+use Lcoy\BotPlatform\Run\TaskRun;
+use Lcoy\BotPlatform\Run\TriggerDispatcher;
+use Lcoy\BotPlatform\Tests\Support\DatabaseTestCase;
+use Lcoy\BotPlatform\Tests\Support\FakeTask;
+use Lcoy\BotPlatform\Tests\Support\SpyQueue;
+use Psr\Log\NullLogger;
+
+/**
+ * 触发入队统一路径：queued / duplicate / invalid 三种结局、上下文入库、
+ * 统一排入一个 Drain Job，以及入队失败时释放占用（下一窗口可补跑）。
+ */
+final class TriggerDispatcherTest extends DatabaseTestCase
+{
+    public function test_enqueues_after_claiming_and_stores_context(): void
+    {
+        $bot = $this->makeBot(7, true, null);
+        $queue = new SpyQueue();
+        [$dispatcher, $type] = $this->dispatcher($queue);
+
+        $context = ['task_key' => 'fake', 'bot_user_id' => 7, 'trigger' => 'cron', 'config' => ['a' => 1]];
+
+        $result = $dispatcher->enqueue($type, $bot, $context, 'fake|7|occ-1', ['trigger' => 'cron']);
+
+        self::assertTrue($result->queued());
+        self::assertNotNull($result->run);
+
+        // 统一 Drain Job：任务不再随队列载荷携带。
+        self::assertCount(1, $queue->pushed);
+        self::assertNull($queue->queues[0]);
+        self::assertInstanceOf(BotDrainJob::class, $queue->pushed[0]);
+
+        // 占用行带触发摘要与完整执行上下文（供 Drain 重建任务输入）。
+        $run = TaskRun::query()->where('dedupe_key', 'fake|7|occ-1')->first();
+        self::assertNotNull($run);
+        self::assertSame(['trigger' => 'cron'], $run->payload);
+        self::assertSame(1, $run->context['config']['a']);
+        self::assertSame('fake|7|occ-1', $run->context['dedupe_key']);
+        self::assertSame('fake', $run->context['task_key']);
+    }
+
+    public function test_multiple_entries_share_one_drain_job(): void
+    {
+        $bot = $this->makeBot(7, true, null);
+        $queue = new SpyQueue();
+        [$dispatcher, $type] = $this->dispatcher($queue);
+
+        $entries = [];
+
+        for ($i = 1; $i <= 5; $i++) {
+            $entries[] = [
+                'type' => $type,
+                'bot' => $bot,
+                'context' => ['task_key' => 'fake', 'bot_user_id' => 7, 'occurrence' => 'occ-'.$i],
+                'dedupe_key' => 'fake|7|occ-'.$i,
+            ];
+        }
+
+        $results = $dispatcher->enqueueBatch($entries);
+
+        foreach ($results as $result) {
+            self::assertTrue($result->queued());
+        }
+
+        // 不论多少条，只排入一个 Drain Job；任务全部落库等 Drain 领取。
+        self::assertCount(1, $queue->pushed);
+        self::assertInstanceOf(BotDrainJob::class, $queue->pushed[0]);
+        self::assertSame(5, TaskRun::query()->count());
+    }
+
+    public function test_batch_push_failure_releases_all_claims(): void
+    {
+        $bot = $this->makeBot(7, true, null);
+        $queue = new class extends SpyQueue {
+            public function push($job, $data = '', $queue = null): mixed
+            {
+                throw new \RuntimeException('队列驱动不可用');
+            }
+        };
+        [$dispatcher, $type] = $this->dispatcher($queue);
+
+        try {
+            $dispatcher->enqueueBatch([
+                ['type' => $type, 'bot' => $bot, 'context' => ['task_key' => 'fake', 'bot_user_id' => 7], 'dedupe_key' => 'fake|7|a'],
+                ['type' => $type, 'bot' => $bot, 'context' => ['task_key' => 'fake', 'bot_user_id' => 7], 'dedupe_key' => 'fake|7|b'],
+            ]);
+            self::fail('入队失败必须抛回调用方');
+        } catch (\RuntimeException $e) {
+            self::assertSame('队列驱动不可用', $e->getMessage());
+        }
+
+        self::assertSame(0, TaskRun::query()->count(), '本批所有占用都必须释放');
+    }
+
+    public function test_duplicate_dedupe_key_is_skipped(): void
+    {
+        $bot = $this->makeBot(7, true, null);
+        [$dispatcher, $type] = $this->dispatcher(new SpyQueue());
+
+        $context = ['task_key' => 'fake', 'bot_user_id' => 7];
+
+        $first = $dispatcher->enqueue($type, $bot, $context, 'fake|7|occ-1');
+        $second = $dispatcher->enqueue($type, $bot, $context, 'fake|7|occ-1');
+
+        self::assertTrue($first->queued());
+        self::assertSame(DispatchResult::DUPLICATE, $second->status);
+        self::assertNull($second->run);
+        self::assertSame(1, TaskRun::query()->count());
+    }
+
+    public function test_invalid_context_never_claims(): void
+    {
+        $bot = $this->makeBot(7, true, null);
+        $queue = new SpyQueue();
+
+        $type = new class extends FakeTask {
+            public function getKey(): string
+            {
+                return 'picky';
+            }
+
+            public function validateContext(array $context): ?string
+            {
+                return '配置缺失：content 必须是非空字符串。';
+            }
+        };
+
+        $dispatcher = new TriggerDispatcher(new RunManager(new NullLogger()), $queue);
+
+        $result = $dispatcher->enqueue($type, $bot, ['task_key' => 'picky'], 'picky|7|occ-1');
+
+        self::assertSame(DispatchResult::INVALID, $result->status);
+        self::assertSame('配置缺失：content 必须是非空字符串。', $result->reason);
+        self::assertSame([], $queue->pushed, '校验失败不能入队');
+        self::assertSame(0, TaskRun::query()->count(), '校验失败不能占用');
+    }
+
+    public function test_push_failure_releases_claim_and_rethrows(): void
+    {
+        $bot = $this->makeBot(7, true, null);
+
+        $queue = new class extends SpyQueue {
+            public function push($job, $data = '', $queue = null): mixed
+            {
+                throw new \RuntimeException('队列驱动不可用');
+            }
+        };
+
+        [$dispatcher, $type] = $this->dispatcher($queue);
+
+        try {
+            $dispatcher->enqueue($type, $bot, ['task_key' => 'fake'], 'fake|7|occ-1');
+            self::fail('入队失败必须抛回调用方');
+        } catch (\RuntimeException $e) {
+            self::assertSame('队列驱动不可用', $e->getMessage());
+        }
+
+        // 占用被释放：同一 dedupe_key 可重新占用（下一窗口补跑）。
+        self::assertSame(0, TaskRun::query()->count());
+        self::assertNotNull((new RunManager(new NullLogger()))->claim('fake', 7, 'fake|7|occ-1'));
+    }
+
+    /**
+     * @return array{0: TriggerDispatcher, 1: FakeTask}
+     */
+    private function dispatcher(SpyQueue $queue): array
+    {
+        $type = new FakeTask('fake');
+        $dispatcher = new TriggerDispatcher(new RunManager(new NullLogger()), $queue);
+
+        return [$dispatcher, $type];
+    }
+}

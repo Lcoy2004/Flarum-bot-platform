@@ -1,0 +1,193 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is part of lcoy/bot-platform.
+ *
+ * Copyright (c) 2026 Lcoy.
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace Lcoy\BotPlatform\Console;
+
+use Carbon\Carbon;
+use Flarum\Console\AbstractCommand;
+use Flarum\Settings\SettingsRepositoryInterface;
+use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Contracts\Config\Repository as ConfigRepository;
+use Lcoy\BotPlatform\Bot\BotAccountService;
+use Lcoy\BotPlatform\Run\RunManager;
+use Lcoy\BotPlatform\Run\TriggerDispatcher;
+use Lcoy\BotPlatform\Schedule\SchedulePlanner;
+use Lcoy\BotPlatform\Task\TaskTypeRegistry;
+use Symfony\Component\Console\Input\InputOption;
+
+/**
+ * 平台心跳：由 `php flarum schedule:run` 按设置频率驱动（也可手动执行）。
+ *
+ * 刻意保持轻薄——tick 里只允许做四件事：
+ *   1. 读取设置与注册表，短路无工作负载的情况；
+ *   2. 用 SchedulePlanner 判断哪些 cron 实例落在本窗口；
+ *   3. 经 TriggerDispatcher 原子占用 + 入队（不执行任何耗时操作）；
+ *   4. 清扫卡死的运行记录。
+ * 一切执行（能力检查、命令派发）都发生在队列 worker 中。
+ *
+ * 手动调试：
+ *   php flarum bot-platform:tick            # 正常入队
+ *   php flarum bot-platform:tick --dry-run  # 只打印计划，不占用不入队
+ */
+class TickCommand extends AbstractCommand
+{
+    public const LAST_TICK_KEY = 'lcoy-bot-platform:last-tick';
+
+    public function __construct(
+        private readonly TaskTypeRegistry $registry,
+        private readonly BotAccountService $bots,
+        private readonly RunManager $runs,
+        private readonly SchedulePlanner $planner,
+        private readonly TriggerDispatcher $dispatcher,
+        private readonly SettingsRepositoryInterface $settings,
+        private readonly Repository $cache,
+        private readonly ConfigRepository $config,
+    ) {
+        parent::__construct();
+    }
+
+    protected function configure(): void
+    {
+        $this
+            ->setName('bot-platform:tick')
+            ->setDescription('机器人平台心跳：判断到期任务并入队（不执行）')
+            ->addOption('dry-run', null, InputOption::VALUE_NONE, '只打印将要入队的触发，不占用不入队');
+    }
+
+    protected function fire(): int
+    {
+        $dryRun = (bool) $this->input->getOption('dry-run');
+
+        // 总开关：关闭时以一次设置读取的成本空转退出。
+        if (! (bool) $this->settings->get('lcoy-bot-platform.tick.enabled', true)) {
+            return 0;
+        }
+
+        $now = Carbon::now();
+
+        // 清扫与注册表无关，始终执行：worker 崩溃留下的卡死记录
+        // 不应因为“没有 cron 任务”而永远无人回收。
+        $staleMinutes = max(1, (int) $this->settings->get('lcoy-bot-platform.stale.minutes', 120));
+        $swept = $this->runs->sweepStale($staleMinutes, $now);
+
+        if ($this->registry->isEmpty() || $this->registry->scheduled() === []) {
+            $this->rememberTick($now, $dryRun);
+
+            return 0;
+        }
+
+        $bots = $this->bots->enabledAccounts()->all();
+
+        if ($bots === []) {
+            $this->rememberTick($now, $dryRun);
+
+            return 0;
+        }
+
+        $lastTick = $this->lastTick($now);
+        // CronExpression 只接受字符串时区。
+        $timezone = (string) $this->config->get('app.timezone', 'UTC');
+
+        $planned = $this->planner->plan($this->registry, $bots, $lastTick, $now, $timezone);
+
+        $enqueued = 0;
+        $entries = [];
+
+        foreach ($planned as $trigger) {
+            $type = $trigger['type'];
+            $bot = $trigger['bot'];
+            $context = $trigger['context'];
+
+            // dry-run 也要能看到校验失败，与真实路径同一判定。
+            if ($error = $type->validateContext($context)) {
+                $this->comment(sprintf('跳过 %s：%s', $type->getKey(), $error));
+
+                continue;
+            }
+
+            // cron 实例的天然身份：任务 + 机器人 + 到期时刻。同一实例
+            // 无论被 tick 多少次，占用键都相同，由唯一索引兜底。
+            $dedupeKey = implode('|', [$type->getKey(), (int) $bot->user_id, $trigger['occurrence']]);
+
+            if ($dryRun) {
+                $this->info(sprintf('[dry-run] %s × 机器人#%d @ %s', $type->getKey(), $bot->user_id, $trigger['occurrence']));
+
+                continue;
+            }
+
+            $entries[] = [
+                'type' => $type,
+                'bot' => $bot,
+                'context' => $context,
+                'dedupe_key' => $dedupeKey,
+                'payload' => ['trigger' => 'cron', 'occurrence' => $trigger['occurrence']],
+            ];
+        }
+
+        if ($entries !== []) {
+            // 本 tick 命中的所有机器人合并为一个批次 Job，内部并发执行。
+            $results = $this->dispatcher->enqueueBatch($entries);
+
+            foreach ($results as $result) {
+                if ($result->queued()) {
+                    $enqueued++;
+                }
+            }
+        }
+
+        $this->rememberTick($now, $dryRun);
+
+        $this->info(sprintf(
+            'tick 完成：入队 %d 个任务实例，%s。上次 tick：%s。%s',
+            $enqueued,
+            $swept > 0 ? sprintf('清扫 %d 条卡死记录', $swept) : '无需清扫',
+            $lastTick->format('Y-m-d H:i:s'),
+            $dryRun ? '（dry-run：未占用、未入队、未推进 last-tick）' : '',
+        ));
+
+        return 0;
+    }
+
+    /**
+     * 上次 tick 时间。缓存丢失（首次运行/清缓存）时保守地假设上一
+     * 分钟刚 tick 过：窗口只剩当下这一分钟，且唯一索引仍兜底去重。
+     */
+    private function lastTick(Carbon $now): Carbon
+    {
+        $stored = $this->cache->get(self::LAST_TICK_KEY);
+
+        if ($stored instanceof \DateTimeInterface) {
+            return Carbon::instance($stored);
+        }
+
+        if (is_string($stored) && $stored !== '') {
+            return Carbon::parse($stored);
+        }
+
+        return $now->copy()->subMinute();
+    }
+
+    /**
+     * 记录本次 tick 时刻。--dry-run 不推进：调试不能吞掉应当执行的实例。
+     */
+    private function rememberTick(Carbon $now, bool $dryRun = false): void
+    {
+        if ($dryRun) {
+            return;
+        }
+
+        // 永久缓存（不设 TTL）：值就是“最后一次 tick 时刻”，没有过期
+        // 语义；缓存后端清掉它也不影响正确性（见 lastTick）。
+        $this->cache->forever(self::LAST_TICK_KEY, $now->format('Y-m-d H:i:s'));
+    }
+}

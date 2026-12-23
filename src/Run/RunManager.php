@@ -1,0 +1,194 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is part of lcoy/bot-platform.
+ *
+ * Copyright (c) 2026 Lcoy.
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace Lcoy\BotPlatform\Run;
+
+use Carbon\Carbon;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Psr\Log\LoggerInterface;
+
+/**
+ * 运行记录管理器：占用（幂等）、状态机流转、清扫与修剪。
+ *
+ * 并发安全的核心是数据库唯一约束：claim() 用一条 INSERT 原子占用
+ * dedupe_key，撞唯一键返回 null，调用方直接跳过——同一 dedupe_key
+ * 不可能被并发或重复占用，任何数据库驱动都成立，不依赖缓存锁。
+ */
+class RunManager
+{
+    public function __construct(
+        private readonly LoggerInterface $log,
+    ) {
+    }
+
+    /**
+     * 原子占用一个触发实例。返回 null 表示该 dedupe_key 已被占用/
+     * 执行过（幂等跳过）。
+     *
+     * @param array<string, mixed>|null $payload 触发摘要（仅诊断用）
+     * @param array<string, mixed>|null $context 完整执行上下文（标量/嵌套标量），
+     *                                           统一 Drain Job 据此重建任务上下文
+     */
+    public function claim(
+        string $taskKey,
+        int $botUserId,
+        string $dedupeKey,
+        ?array $payload = null,
+        ?array $context = null,
+    ): ?TaskRun {
+        $now = Carbon::now();
+
+        try {
+            $run = new TaskRun();
+            $run->task_key = $taskKey;
+            $run->bot_user_id = $botUserId;
+            $run->status = TaskRun::STATUS_PENDING;
+            $run->dedupe_key = $dedupeKey;
+            $run->claimed_at = $now;
+            $run->payload = $payload;
+            $run->context = $context;
+            $run->save();
+
+            return $run;
+        } catch (UniqueConstraintViolationException) {
+            return null;
+        }
+    }
+
+    /**
+     * 入队失败时释放占用：删除行，让下一次触发可以重新占用。
+     */
+    public function releaseClaim(TaskRun $run, string $reason): void
+    {
+        $run->delete();
+
+        $this->log(sprintf('释放占用 %s：%s', $run->dedupe_key, $reason));
+    }
+
+    /**
+     * Job 开始执行：running + started_at + 累计尝试次数。
+     *
+     * started_at 只记录首次开跑：队列重试不覆盖它，便于按运行记录
+     * 计算“从开跑到终态”的真实耗时。
+     */
+    public function markRunning(TaskRun $run, int $attempt): void
+    {
+        $run->status = TaskRun::STATUS_RUNNING;
+        $run->attempts = max($run->attempts, $attempt);
+        $run->started_at ??= Carbon::now();
+        $run->save();
+    }
+
+    public function markSuccess(TaskRun $run): void
+    {
+        $run->status = TaskRun::STATUS_SUCCESS;
+        $run->error = null;
+        $run->finished_at = Carbon::now();
+        $run->save();
+    }
+
+    /**
+     * 终态失败（可读原因写进 error，管理员可直接诊断）。
+     */
+    public function markFailed(TaskRun $run, string $reason): void
+    {
+        $run->status = TaskRun::STATUS_FAILED;
+        $run->error = $this->truncate($reason);
+        $run->finished_at = Carbon::now();
+        $run->save();
+    }
+
+    /**
+     * 终态跳过（如机器人被禁用），非失败、不触发告警。
+     */
+    public function markSkipped(TaskRun $run, string $reason): void
+    {
+        $run->status = TaskRun::STATUS_SKIPPED;
+        $run->error = $this->truncate($reason);
+        $run->finished_at = Carbon::now();
+        $run->save();
+    }
+
+    /**
+     * 一次尝试失败：记录原因但保持可重试状态（running）。
+     * 队列层面的终局失败走 markFailed()（Job::failed() 钩子）。
+     */
+    public function markAttemptFailed(TaskRun $run, string $reason): void
+    {
+        $run->status = TaskRun::STATUS_RUNNING;
+        $run->error = $this->truncate($reason);
+        $run->save();
+    }
+
+    /**
+     * 清扫卡死的运行：pending/running 超过 N 分钟未终态（进程崩溃、
+     * 队列任务丢失或 worker 被杀）→ 终态 failed，并附可读原因。
+     *
+     * 每分钟 tick 都会经过这里，因此按状态各发一条条件 UPDATE（共 2 条，
+     * 无 SELECT、无逐行 save）；status + updated_at 联合索引（见迁移）保证
+     * 没有卡死记录时也是两次索引空扫。
+     *
+     * @return int 清扫行数
+     */
+    public function sweepStale(int $minutes, ?Carbon $now = null): int
+    {
+        $now ??= Carbon::now();
+        $cutoff = $now->copy()->subMinutes($minutes);
+        $total = 0;
+
+        foreach ([TaskRun::STATUS_PENDING, TaskRun::STATUS_RUNNING] as $status) {
+            // 显式刷新 updated_at，避免被修剪器立刻当成“更老的记录”处理。
+            $total += TaskRun::query()
+                ->where('status', $status)
+                ->where(TaskRun::TABLE.'.updated_at', '<', $cutoff)
+                ->update([
+                    'status' => TaskRun::STATUS_FAILED,
+                    'error' => sprintf(
+                        '运行卡在「%s」超过 %d 分钟，已被平台标记为失败（worker 崩溃或任务丢失）。',
+                        $status,
+                        $minutes,
+                    ),
+                    'finished_at' => $now,
+                    'updated_at' => $now,
+                ]);
+        }
+
+        return $total;
+    }
+
+    /**
+     * 修剪过期的终态运行记录（管理端保留策略）。
+     *
+     * @return int 删除行数
+     */
+    public function pruneFinished(int $days, ?Carbon $now = null): int
+    {
+        $now ??= Carbon::now();
+
+        return TaskRun::query()
+            ->whereIn('status', [TaskRun::STATUS_SUCCESS, TaskRun::STATUS_FAILED, TaskRun::STATUS_SKIPPED])
+            ->where(TaskRun::TABLE.'.updated_at', '<', $now->copy()->subDays($days))
+            ->delete();
+    }
+
+    private function truncate(string $reason): string
+    {
+        return mb_strlen($reason) > 2000 ? mb_substr($reason, 0, 2000).'…' : $reason;
+    }
+
+    private function log(string $message): void
+    {
+        // 极低频路径（入队失败的补偿）。
+        $this->log->warning('[bot-platform] '.$message);
+    }
+}

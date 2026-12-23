@@ -1,0 +1,114 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Lcoy\BotPlatform\Tests\Unit;
+
+use Illuminate\Container\Container;
+use Lcoy\BotPlatform\Task\TaskTypeRegistry;
+use Lcoy\BotPlatform\Tests\Support\FakeTask;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * 验收 1 —— 任务类型注册表：外部扩展注册任务后，调度/事件路径都能
+ * 从注册表发现它；核心不依赖任何具体实现。
+ */
+final class TaskTypeRegistryTest extends TestCase
+{
+    public function test_external_extensions_are_discovered_via_container_extend(): void
+    {
+        $container = new Container();
+
+        // 服务提供者注册的基线绑定（BotPlatformServiceProvider 的行为）。
+        $container->singleton('lcoy.bot-platform.task-classes', fn (): array => []);
+
+        // 外部扩展经 Extend\BotTaskTypes 注册（对同一个数组绑定 extend）。
+        $container->extend('lcoy.bot-platform.task-classes', static function (array $existing): array {
+            return array_merge($existing, [FakeTask::class]);
+        });
+
+        $registry = new TaskTypeRegistry(
+            $container->make('lcoy.bot-platform.task-classes'),
+            static fn (string $class) => $container->make($class),
+        );
+
+        self::assertFalse($registry->isEmpty());
+        self::assertTrue($registry->has('fake'));
+        self::assertSame('fake', $registry->get('fake')->getKey());
+    }
+
+    public function test_extend_before_provider_binding_still_works(): void
+    {
+        // 反向顺序：先 extend、后注册基线绑定（对应 bot-platform 在
+        // 其他扩展之后才启用/加载的场景）。Laravel 的延迟扩展机制
+        // 必须把追加的类名保留下来。
+        $container = new Container();
+        $container->extend('lcoy.bot-platform.task-classes', static function (array $existing): array {
+            return array_merge($existing, [FakeTask::class]);
+        });
+        $container->singleton('lcoy.bot-platform.task-classes', fn (): array => []);
+
+        $classes = $container->make('lcoy.bot-platform.task-classes');
+
+        self::assertContains(FakeTask::class, $classes);
+    }
+
+    public function test_duplicate_keys_fail_fast_at_boot(): void
+    {
+        $registry = new TaskTypeRegistry(
+            [FakeTask::class, DuplicateTask::class],
+            static fn (string $class) => new $class(),
+        );
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('任务类型 key 冲突');
+
+        $registry->all();
+    }
+
+    public function test_scheduled_and_event_views(): void
+    {
+        $registry = new TaskTypeRegistry(
+            [CronTask::class, EventOnlyTask::class],
+            static fn (string $class) => new $class(),
+        );
+
+        self::assertSame(['cron-task'], array_keys($registry->scheduled()));
+        self::assertSame(['event-task'], array_keys($registry->forEvent(\Flarum\Post\Event\Posted::class)));
+        self::assertSame([], array_keys($registry->forEvent(\Flarum\Discussion\Event\Started::class)));
+    }
+}
+
+final class DuplicateTask extends FakeTask
+{
+    public function getKey(): string
+    {
+        return 'fake'; // 与 FakeTask 冲突
+    }
+}
+
+final class CronTask extends FakeTask
+{
+    public function getKey(): string
+    {
+        return 'cron-task';
+    }
+
+    public function getSchedule(): ?string
+    {
+        return '*/10 * * * *';
+    }
+}
+
+final class EventOnlyTask extends FakeTask
+{
+    public function getKey(): string
+    {
+        return 'event-task';
+    }
+
+    public function getEvents(): array
+    {
+        return [\Flarum\Post\Event\Posted::class];
+    }
+}
