@@ -59,6 +59,8 @@ class TickSchedule
         (self::frequencies()[$frequency] ?? self::frequencies()['minute'])($event);
 
         // 同一时刻只允许一个 tick 实例；tick 本身必须秒级返回。
-        $event->withoutOverlapping();
+        // 互斥锁最多保留 5 分钟：进程若被强杀来不及释放，也不至于像默认
+        // 1440 分钟那样把整个心跳阻塞一天。
+        $event->withoutOverlapping(5);
     }
 }

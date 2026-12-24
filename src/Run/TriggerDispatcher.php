@@ -88,50 +88,74 @@ class TriggerDispatcher
         /** @var array<int, array{run: TaskRun}> $claimed */
         $claimed = [];
 
-        foreach ($entries as $index => $entry) {
-            $type = $entry['type'];
-            $bot = $entry['bot'];
-            $context = $entry['context'];
-            $dedupeKey = $entry['dedupe_key'];
+        try {
+            foreach ($entries as $index => $entry) {
+                $type = $entry['type'];
+                $bot = $entry['bot'];
+                $context = $entry['context'];
+                $dedupeKey = $entry['dedupe_key'];
 
-            // 平台级约束：上下文只能是标量/嵌套标量数组（入库 JSON、跨进程传递）。
-            if (! self::isScalarContext($context)) {
-                $results[$index] = new DispatchResult(
-                    DispatchResult::INVALID,
-                    '任务上下文只能包含标量或嵌套标量数组（不允许对象/资源）。',
+                // 平台级约束：上下文只能是标量/嵌套标量数组（入库 JSON、跨进程传递）。
+                if (! self::isScalarContext($context)) {
+                    $results[$index] = new DispatchResult(
+                        DispatchResult::INVALID,
+                        '任务上下文只能包含标量或嵌套标量数组（不允许对象/资源）。',
+                    );
+
+                    continue;
+                }
+
+                // 任务级校验：失败不占用，原因原样交还调用方。
+                // 扩展的 validateContext 抛错只判这一条 INVALID，避免一条坏任务
+                // 拖垮整批触发（并导致已占用记录无人执行）。
+                try {
+                    $error = $type->validateContext($context);
+                } catch (\Throwable $e) {
+                    $results[$index] = new DispatchResult(
+                        DispatchResult::INVALID,
+                        '校验任务上下文时异常：'.$e->getMessage(),
+                    );
+
+                    continue;
+                }
+
+                if ($error !== null) {
+                    $results[$index] = new DispatchResult(
+                        DispatchResult::INVALID,
+                        $error === '' ? '上下文校验未通过。' : $error,
+                    );
+
+                    continue;
+                }
+
+                // 完整执行上下文存入运行记录（仅标量/嵌套标量数组），供 Drain Job 重建。
+                // 平台字段覆盖任务上下文同名键，避免 buildContext 偶然/恶意覆盖信封。
+                $storedContext = array_merge($context, ['dedupe_key' => $dedupeKey]);
+
+                // 原子占用：撞 dedupe_key 唯一索引 = 已被占用/执行过，幂等跳过。
+                $run = $this->runs->claim(
+                    $type->getKey(),
+                    (int) $bot->user_id,
+                    $dedupeKey,
+                    $entry['payload'] ?? null,
+                    $storedContext,
                 );
 
-                continue;
+                if ($run === null) {
+                    $results[$index] = new DispatchResult(DispatchResult::DUPLICATE);
+
+                    continue;
+                }
+
+                $results[$index] = new DispatchResult(DispatchResult::QUEUED, null, $run);
+                $claimed[$index] = ['run' => $run];
             }
+        } catch (\Throwable $e) {
+            // 意外异常（如数据库瞬时错误）：释放本批已占用记录，避免留下
+            // 没有 Drain Job 信号、只能等 stale 清扫的孤儿 pending。
+            $this->releaseAll($claimed, '入队中止：'.$e->getMessage());
 
-            // 任务级校验：失败不占用，原因原样交还调用方。
-            if ($error = $type->validateContext($context)) {
-                $results[$index] = new DispatchResult(DispatchResult::INVALID, $error);
-
-                continue;
-            }
-
-            // 完整执行上下文存入运行记录（仅标量/嵌套标量数组），供 Drain Job 重建。
-            // 平台字段覆盖任务上下文同名键，避免 buildContext 偶然/恶意覆盖信封。
-            $storedContext = array_merge($context, ['dedupe_key' => $dedupeKey]);
-
-            // 原子占用：撞 dedupe_key 唯一索引 = 已被占用/执行过，幂等跳过。
-            $run = $this->runs->claim(
-                $type->getKey(),
-                (int) $bot->user_id,
-                $dedupeKey,
-                $entry['payload'] ?? null,
-                $storedContext,
-            );
-
-            if ($run === null) {
-                $results[$index] = new DispatchResult(DispatchResult::DUPLICATE);
-
-                continue;
-            }
-
-            $results[$index] = new DispatchResult(DispatchResult::QUEUED, null, $run);
-            $claimed[$index] = ['run' => $run];
+            throw $e;
         }
 
         if ($claimed !== []) {
@@ -155,11 +179,25 @@ class TriggerDispatcher
             $this->queue->push(new BotDrainJob());
         } catch (\Throwable $e) {
             // 入队失败：本批已占用的记录全部释放，下一次触发可补跑。
-            foreach ($claimed as $entry) {
-                $this->runs->releaseClaim($entry['run'], '入队失败：'.$e->getMessage());
-            }
+            $this->releaseAll($claimed, '入队失败：'.$e->getMessage());
 
             throw $e;
+        }
+    }
+
+    /**
+     * 释放一批已占用记录；释放本身失败不掩盖原始异常，留给 stale 清扫兜底。
+     *
+     * @param array<int, array{run: TaskRun}> $claimed
+     */
+    private function releaseAll(array $claimed, string $reason): void
+    {
+        foreach ($claimed as $entry) {
+            try {
+                $this->runs->releaseClaim($entry['run'], $reason);
+            } catch (\Throwable) {
+                // 忽略：原始异常优先，卡死记录由 tick 清扫。
+            }
         }
     }
 

@@ -157,7 +157,8 @@ class BotAccountService
         $account->user_id = $userId;
         $account->is_enabled = $enabled;
         $account->persona = $persona;
-        $account->task_config = $taskConfig;
+        // 空任务集统一存 null：避免 JSON 列写成 []（数组语义）而不是 {}（对象语义）。
+        $account->task_config = $taskConfig === [] ? null : $taskConfig;
 
         if ($priority !== null) {
             $account->priority = BotAccount::normalizeWeight($priority);

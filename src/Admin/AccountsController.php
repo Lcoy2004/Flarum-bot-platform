@@ -73,50 +73,79 @@ class AccountsController implements RequestHandlerInterface
     {
         $body = (array) $request->getParsedBody();
 
-        $userId = (int) ($body['userId'] ?? 0);
+        // filter_var 会把布尔 true 转成 1（会误伤 1 号用户），布尔值单独拒绝。
+        $rawUserId = $body['userId'] ?? null;
+        $parsedUserId = is_bool($rawUserId)
+            ? false
+            : filter_var($rawUserId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 
-        if ($userId <= 0) {
+        if ($parsedUserId === false) {
             return Json::respond(['error' => '缺少有效的 userId。'], 422);
         }
+
+        $userId = (int) $parsedUserId;
 
         $existing = BotAccount::query()->where('user_id', $userId)->first();
 
         // 更新已有账号时只覆盖传入字段，省略的字段保持原值；新建用默认值。
-        $isEnabled = array_key_exists('isEnabled', $body)
-            ? (bool) $body['isEnabled']
-            : ($existing !== null ? (bool) $existing->is_enabled : true);
-        $persona = array_key_exists('persona', $body)
-            ? (is_string($body['persona']) ? $body['persona'] : null)
-            : $existing?->persona;
-        $taskConfig = array_key_exists('taskConfig', $body)
-            ? $body['taskConfig']
-            : ($existing !== null ? (array) ($existing->task_config ?? []) : []);
+        $isEnabled = $existing !== null ? (bool) $existing->is_enabled : true;
+
+        if (array_key_exists('isEnabled', $body)) {
+            // 严格解析布尔值："false" 字符串不能被 (bool) 当成 true。
+            $parsedEnabled = filter_var($body['isEnabled'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+
+            if ($parsedEnabled === null) {
+                return Json::respond(['error' => 'isEnabled 必须是布尔值（true/false）。'], 422);
+            }
+
+            $isEnabled = $parsedEnabled;
+        }
+
+        // persona 允许字符串或 null；其他类型直接拒绝，避免静默清空原人格。
+        if (array_key_exists('persona', $body)) {
+            if ($body['persona'] !== null && ! is_string($body['persona'])) {
+                return Json::respond(['error' => 'persona 必须是字符串或 null。'], 422);
+            }
+
+            $persona = $body['persona'];
+        } else {
+            $persona = $existing?->persona;
+        }
+        if (array_key_exists('taskConfig', $body)) {
+            $taskConfig = $body['taskConfig'];
+
+            // task_config 只接受「键 => 数组」结构（键存在即启用该任务）。
+            if (! is_array($taskConfig)) {
+                return Json::respond(['error' => 'taskConfig 必须是对象（任务 key => 配置数组）。'], 422);
+            }
+
+            foreach ($taskConfig as $key => $value) {
+                if (! is_string($key) || ! is_array($value)) {
+                    return Json::respond(['error' => 'taskConfig 的每个值都必须是数组（键为任务 key）。'], 422);
+                }
+            }
+        } else {
+            // 省略时保持原值；不重新校验库里已有数据，避免历史脏值卡住无关字段的更新。
+            $taskConfig = $existing !== null ? (array) ($existing->task_config ?? []) : [];
+        }
+
         $priority = null;
 
         // priority 可省略：新建默认 50，更新保持原值。
         if (array_key_exists('priority', $body) && $body['priority'] !== null) {
-            $valid = filter_var(
-                $body['priority'],
-                FILTER_VALIDATE_INT,
-                ['options' => ['min_range' => BotAccount::WEIGHT_MIN, 'max_range' => BotAccount::WEIGHT_MAX]],
-            );
+            $valid = is_bool($body['priority'])
+                ? false
+                : filter_var(
+                    $body['priority'],
+                    FILTER_VALIDATE_INT,
+                    ['options' => ['min_range' => BotAccount::WEIGHT_MIN, 'max_range' => BotAccount::WEIGHT_MAX]],
+                );
 
             if ($valid === false) {
                 return Json::respond(['error' => sprintf('priority 必须是 %d..%d 的整数（越大越先执行）。', BotAccount::WEIGHT_MIN, BotAccount::WEIGHT_MAX)], 422);
             }
 
             $priority = (int) $valid;
-        }
-
-        // task_config 只接受「键 => 数组」结构（键存在即启用该任务）。
-        if (! is_array($taskConfig)) {
-            return Json::respond(['error' => 'taskConfig 必须是对象（任务 key => 配置数组）。'], 422);
-        }
-
-        foreach ($taskConfig as $key => $value) {
-            if (! is_string($key) || ! is_array($value)) {
-                return Json::respond(['error' => 'taskConfig 的每个值都必须是数组（键为任务 key）。'], 422);
-            }
         }
 
         // 先完成全部入参校验再注册：避免后续校验失败时已留下半成品账号。

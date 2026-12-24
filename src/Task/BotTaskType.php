@@ -52,7 +52,7 @@ interface BotTaskType
 
     /**
      * 本任务以机器人账号执行所需的 Flarum 能力（ability）名列表，
-     * 如 ['discussion.start', 'reply']。执行前 CapabilityGuard 会以
+     * 如 ['discussion.start', 'discussion.reply']。执行前 CapabilityGuard 会以
      * 机器人 actor 逐项调用 User::can()；任何一项被拒即任务失败，
      * 记录可读错误，不会绕过授权。
      *
@@ -69,15 +69,15 @@ interface BotTaskType
     /**
      * 订阅的核心/扩展事件类名列表（如 [Flarum\Post\Event\Posted::class]）。
      * 平台自身只监听核心事件集；其他扩展的自有事件经
-     * BotEventDispatcher::dispatch() 传入，同样通过本方法匹配。
+     * EventPlanner::dispatch() 传入，同样通过本方法匹配。
      *
      * @return array<class-string>
      */
     public function getEvents(): array;
 
     /**
-     * 每机器人任务配置的字段描述（信息性 schema，用于管理 API 展示与
-     * 文档）。形如：
+     * 每机器人任务配置的字段描述（直接驱动后台面板的表单渲染与
+     * 管理 API 的 configSchema 字段）。形如：
      *
      *   ['greeting' => ['type' => 'string', 'required' => true, 'default' => '']]
      *

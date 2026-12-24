@@ -197,7 +197,7 @@ pending ──beginAttempt──▶ running ──markSuccess──▶ success
 | `trigger` | 总是 | `cron` / `event` / `manual` |
 | `config` | 总是 | 该机器人在 `task_config[task_key]` 的配置数组 |
 | `persona` | 总是 | 机器人账号的人格文本（可为 null） |
-| `occurrence` | cron / 手动 | 到期时刻 `Y-m-d H:i` |
+| `occurrence` | cron / 手动 | 到期时刻：cron 为 `Y-m-d H:i`，手动触发为 `Y-m-d H:i:s` |
 | `event` | 事件 | 事件类名（`Foo\Bar\Baz`） |
 | 以及 `buildContext()` 的返回值 | 事件 | 仅标量与嵌套标量数组 |
 
@@ -304,10 +304,12 @@ public function getConfigSchema(): array
 
 `TickCommand` 由 `schedule:run` 按 `tick.frequency` 触发，是刻意轻薄的心跳：
 
-1. `tick.enabled` 关闭时立即退出；
-2. 清扫卡死记录（`stale.minutes`）；
+1. 清扫卡死记录（`stale.minutes`，`--dry-run` 除外）——即使 `tick.enabled` 关闭也会执行，保证事件/手动触发的卡死运行能自愈；
+2. `tick.enabled` 关闭时在此退出（不规划、不占用、不入队、不推进 last-tick）；
 3. `SchedulePlanner` 对每个 cron 任务 × 已启用的订阅机器人，找出 `(lastTick, now]` 窗口内**最后一次**到期实例（`getPreviousRunDate`，O(1)）；
 4. 逐条 `validateContext` → 合并为一个批次交给 `TriggerDispatcher`（占用 + 排入一个统一 Drain Job）。
+
+坏 cron 表达式（`CronExpression` 解析失败）、构造失败的任务类型、或 `getSchedule()/getEvents()` 抛错都只跳过/记日志该任务自身，不会拖垮整个 tick。
 
 停机后恢复只补跑最新一次，**不倾倒积压**。tick 完成时间写入缓存 `lcoy-bot-platform:last-tick`；缓存丢失时保守假设上一分钟刚 tick 过。
 
@@ -457,7 +459,7 @@ public function buildContext(object $event): array
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `lcoy-bot-platform.tick.enabled` | `true` | tick 总开关；关闭后不规划不入队，也不做清扫 |
+| `lcoy-bot-platform.tick.enabled` | `true` | tick 总开关；关闭后不规划不入队，但仍保留卡死记录清扫（事件/手动触发不受此开关影响） |
 | `lcoy-bot-platform.tick.frequency` | `minute` | `minute`/`5min`/`10min`/`15min`/`30min`/`hour` |
 | `lcoy-bot-platform.dispatch.batch_size` | `20` | 每波 Drain 领取任务数（1..200，实际不超过 4×并发数）；按权重排序后领取 |
 | `lcoy-bot-platform.dispatch.concurrency` | `4` | 共享子进程池并发数（1..16） |

@@ -49,14 +49,28 @@ class PanelActionController implements RequestHandlerInterface
 
         $body = (array) $request->getParsedBody();
         $action = (string) ($body['action'] ?? '');
-        $userId = (int) ($body['userId'] ?? 0);
+
+        if (! in_array($action, ['add', 'remove', 'toggle', 'persona', 'priority', 'assign'], true)) {
+            return Json::respond(['ok' => false, 'error' => '未知操作：'.$action], 422);
+        }
+
+        // 严格解析正整数：避免 "7abc" 这类脏值被 (int) 截断后误改其他机器人；
+        // filter_var 会把布尔 true 转成 1，布尔值单独拒绝。
+        $rawUserId = $body['userId'] ?? null;
+        $userId = is_bool($rawUserId)
+            ? false
+            : filter_var($rawUserId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+        if ($userId === false) {
+            return Json::respond(['ok' => false, 'error' => '缺少有效的 userId。'], 422);
+        }
 
         return match ($action) {
             'add' => $this->add($userId),
             'remove' => $this->remove($userId),
-            'toggle' => $this->toggle($userId, (bool) ($body['isEnabled'] ?? false)),
-            'persona' => $this->persona($userId, (string) ($body['persona'] ?? '')),
-            'priority' => $this->priority($userId, (int) ($body['priority'] ?? 0)),
+            'toggle' => $this->toggle($userId, $body['isEnabled'] ?? null),
+            'persona' => $this->persona($userId, $body['persona'] ?? ''),
+            'priority' => $this->priority($userId, $body['priority'] ?? null),
             'assign' => $this->assign($userId, $body['tasks'] ?? []),
             default => Json::respond(['ok' => false, 'error' => '未知操作：'.$action], 422),
         };
@@ -92,8 +106,15 @@ class PanelActionController implements RequestHandlerInterface
         return Json::respond(['ok' => true]);
     }
 
-    private function toggle(int $userId, bool $enabled): ResponseInterface
+    private function toggle(int $userId, mixed $rawEnabled): ResponseInterface
     {
+        // 严格布尔解析：PHP 的 (bool) "false" 是 true，脏值会反转启停语义。
+        $enabled = filter_var($rawEnabled, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+
+        if ($enabled === null) {
+            return Json::respond(['ok' => false, 'error' => 'isEnabled 必须是布尔值（true/false）。'], 422);
+        }
+
         $account = BotAccount::query()->where('user_id', $userId)->first();
 
         if ($account === null) {
@@ -107,8 +128,12 @@ class PanelActionController implements RequestHandlerInterface
         return Json::respond(['ok' => true, 'isEnabled' => (bool) $account->is_enabled]);
     }
 
-    private function persona(int $userId, string $persona): ResponseInterface
+    private function persona(int $userId, mixed $persona): ResponseInterface
     {
+        if (! is_string($persona)) {
+            return Json::respond(['ok' => false, 'error' => 'persona 必须是字符串。'], 422);
+        }
+
         $account = BotAccount::query()->where('user_id', $userId)->first();
 
         if ($account === null) {
@@ -122,9 +147,11 @@ class PanelActionController implements RequestHandlerInterface
         return Json::respond(['ok' => true]);
     }
 
-    private function priority(int $userId, int $priority): ResponseInterface
+    private function priority(int $userId, mixed $rawPriority): ResponseInterface
     {
-        if ($priority < BotAccount::WEIGHT_MIN || $priority > BotAccount::WEIGHT_MAX) {
+        $priority = is_bool($rawPriority) ? false : filter_var($rawPriority, FILTER_VALIDATE_INT);
+
+        if ($priority === false || $priority < BotAccount::WEIGHT_MIN || $priority > BotAccount::WEIGHT_MAX) {
             return Json::respond(['ok' => false, 'error' => sprintf('权重必须是 %d..%d 的整数。', BotAccount::WEIGHT_MIN, BotAccount::WEIGHT_MAX)], 422);
         }
 

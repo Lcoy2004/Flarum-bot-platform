@@ -18,6 +18,7 @@ use Cron\CronExpression;
 use Lcoy\BotPlatform\Bot\BotAccount;
 use Lcoy\BotPlatform\Task\BotTaskType;
 use Lcoy\BotPlatform\Task\TaskTypeRegistry;
+use Psr\Log\LoggerInterface;
 
 /**
  * cron 触发计划器（纯逻辑，可离线测试）。
@@ -36,6 +37,10 @@ use Lcoy\BotPlatform\Task\TaskTypeRegistry;
  */
 class SchedulePlanner
 {
+    public function __construct(private readonly ?LoggerInterface $log = null)
+    {
+    }
+
     /**
      * @param array<BotAccount> $bots
      * @param string $timezone 时区名（如 "UTC"）：CronExpression 只接受字符串时区。
@@ -66,9 +71,19 @@ class SchedulePlanner
                 continue;
             }
 
-            $cron = new CronExpression($type->getSchedule());
+            // 扩展写错 cron 表达式只跳过该任务，不让整个 tick（所有任务）每分钟崩一次。
+            try {
+                $cron = new CronExpression((string) $type->getSchedule());
+                $occurrence = $this->latestOccurrence($cron, $lastTick, $now, $timezone);
+            } catch (\Throwable $e) {
+                $this->log?->warning(sprintf(
+                    '[bot-platform] 任务类型 "%s" 的 cron 表达式无效，已跳过：%s',
+                    $type->getKey(),
+                    $e->getMessage(),
+                ));
 
-            $occurrence = $this->latestOccurrence($cron, $lastTick, $now, $timezone);
+                continue;
+            }
 
             if ($occurrence === null) {
                 continue;

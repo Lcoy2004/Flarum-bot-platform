@@ -69,9 +69,9 @@ return [
     // tick 只做「判断 + 入队」，不执行任何耗时操作。频率由后台设置
     // lcoy-bot-platform.tick.frequency 决定，TickSchedule 在每次
     // `php flarum schedule:run` 启动时读取最新值并应用到调度事件上；
-    // withoutOverlapping 保证同一时刻只有一个 tick 在跑。
+    // withoutOverlapping 保证同一时刻只有一个 tick 在跑（5 分钟锁过期）。
     // 总开关 lcoy-bot-platform.tick.enabled 在 TickCommand 内部检查，
-    // 关闭时 tick 以一次设置读取的成本空转退出。
+    // 关闭时只保留卡死记录自愈清扫，不规划、不占用、不入队。
     (new Extend\Console())
         ->command(TickCommand::class)
         ->command(PruneCommand::class)
@@ -80,7 +80,8 @@ return [
         ->schedule(
             PruneCommand::class,
             static function (\Illuminate\Console\Scheduling\Event $event): void {
-                $event->daily()->at('03:30')->withoutOverlapping();
+                // 修剪是秒级任务；互斥锁 60 分钟过期，避免进程被强杀后长期阻塞。
+                $event->daily()->at('03:30')->withoutOverlapping(60);
             }
         ),
 

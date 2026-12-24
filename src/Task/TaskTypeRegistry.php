@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Lcoy\BotPlatform\Task;
 
 use Closure;
+use Psr\Log\LoggerInterface;
 
 /**
  * 任务类型注册表。
@@ -22,7 +23,8 @@ use Closure;
  * 不依赖任何具体实现——外部扩展经 Extend\BotTaskTypes 注册的任务
  * 与内置任务完全同权。类名由服务提供者从容器绑定
  * 'lcoy.bot-platform.task-classes' 传入，实例惰性构造、单例缓存，
- * getKey() 冲突时立即抛错（启动期快速失败）。
+ * getKey() 冲突时立即抛错（启动期快速失败）；单个任务类型构造失败
+ * （依赖缺失、构造抛错等）只跳过它自己并记日志，不拖垮其他任务。
  *
  * @phpstan-type Factory Closure(class-string<BotTaskType>): BotTaskType
  */
@@ -31,6 +33,9 @@ class TaskTypeRegistry
     /** @var array<string, BotTaskType> key => 实例（按 getKey() 索引） */
     private array $instances = [];
 
+    /** 是否已完成一次实例化（全部类都失败时也置位，避免每次调用重复重试）。 */
+    private bool $initialized = false;
+
     /** @var array<class-string<BotTaskType>> */
     private array $classes;
 
@@ -38,6 +43,7 @@ class TaskTypeRegistry
     public function __construct(
         array $classes,
         private readonly Closure $factory,
+        private readonly ?LoggerInterface $log = null,
     ) {
         $this->classes = array_values(array_unique($classes));
     }
@@ -49,8 +55,11 @@ class TaskTypeRegistry
      */
     public function all(): array
     {
-        if ($this->instances === [] && $this->classes !== []) {
-            $this->instantiate();
+        if (! $this->initialized) {
+            // 先写回再置位：实例化中途因 key 冲突抛错时不留下半成品缓存，
+            // 下次调用仍能一致地抛错而不是静默返回缺失部分类型的注册表。
+            $this->instances = $this->instantiate();
+            $this->initialized = true;
         }
 
         return $this->instances;
@@ -63,7 +72,19 @@ class TaskTypeRegistry
      */
     public function scheduled(): array
     {
-        return array_filter($this->all(), static fn (BotTaskType $type): bool => $type->getSchedule() !== null);
+        $scheduled = [];
+
+        foreach ($this->all() as $key => $type) {
+            try {
+                if ($type->getSchedule() !== null) {
+                    $scheduled[$key] = $type;
+                }
+            } catch (\Throwable) {
+                // 单个扩展的 getSchedule() 抛错只跳过它自己，不打挂整个心跳。
+            }
+        }
+
+        return $scheduled;
     }
 
     /**
@@ -74,10 +95,19 @@ class TaskTypeRegistry
      */
     public function forEvent(string $eventClass): array
     {
-        return array_filter(
-            $this->all(),
-            static fn (BotTaskType $type): bool => in_array($eventClass, $type->getEvents(), true)
-        );
+        $matched = [];
+
+        foreach ($this->all() as $key => $type) {
+            try {
+                if (in_array($eventClass, $type->getEvents(), true)) {
+                    $matched[$key] = $type;
+                }
+            } catch (\Throwable) {
+                // 单个扩展的 getEvents() 抛错不应挡住同事件的其他任务。
+            }
+        }
+
+        return $matched;
     }
 
     public function get(string $key): ?BotTaskType
@@ -100,23 +130,40 @@ class TaskTypeRegistry
         return $this->classes === [];
     }
 
-    private function instantiate(): void
+    /**
+     * @return array<string, BotTaskType>
+     */
+    private function instantiate(): array
     {
+        $instances = [];
+
         foreach ($this->classes as $class) {
-            $type = ($this->factory)($class);
+            try {
+                $type = ($this->factory)($class);
+                $key = $type->getKey();
+            } catch (\Throwable $e) {
+                // 单个扩展的任务类型构造失败（依赖缺失/构造抛错等）只跳过它自己。
+                $this->log?->warning(sprintf(
+                    '[bot-platform] 跳过无法构建的任务类型 %s：%s',
+                    $class,
+                    $e->getMessage(),
+                ));
 
-            $key = $type->getKey();
+                continue;
+            }
 
-            if (isset($this->instances[$key])) {
+            if (isset($instances[$key])) {
                 throw new \RuntimeException(sprintf(
                     '[bot-platform] 任务类型 key 冲突："%s" 同时被 %s 与 %s 注册。',
                     $key,
-                    get_class($this->instances[$key]),
+                    get_class($instances[$key]),
                     $class,
                 ));
             }
 
-            $this->instances[$key] = $type;
+            $instances[$key] = $type;
         }
+
+        return $instances;
     }
 }

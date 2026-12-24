@@ -73,8 +73,9 @@ class BotAccount extends AbstractModel
     /**
      * 任务类型 key 是否对该机器人启用。
      *
-     * 约定「键存在即启用」：管理员把 task_key 加进 task_config 即启用；
-     * 删除键即禁用。空对象 {} 表示启用但全部使用默认配置。
+     * 约定「键存在即启用」：管理员把 task_key 加进 task_config 即启用，
+     * 删除键即禁用；值为空数组 {} 表示启用但全部使用默认配置。
+     * task_config 为 null/空表示未启用任何任务。
      */
     public function taskEnabled(string $taskKey): bool
     {

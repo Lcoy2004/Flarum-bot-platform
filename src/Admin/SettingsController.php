@@ -73,7 +73,8 @@ class SettingsController implements RequestHandlerInterface
 
         foreach ($updates as $key => $value) {
             if (in_array($key, self::BOOLEAN_KEYS, true)) {
-                $this->settings->set($key, (bool) $value);
+                // 已通过 validate()：严格解析，避免 "false" 被 (bool) 当成 true。
+                $this->settings->set($key, (bool) filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE));
 
                 continue;
             }
@@ -84,8 +85,8 @@ class SettingsController implements RequestHandlerInterface
                 continue;
             }
 
-            // 其余都是正整数键（上限已在 validate() 校验，这里只兜底收敛下限）。
-            $this->settings->set($key, max(1, (int) $value));
+            // 已通过 validate() 的正整数键。
+            $this->settings->set($key, (int) filter_var($value, FILTER_VALIDATE_INT));
         }
 
         // 回显全部平台设置的当前值，方便调用方核对。
@@ -107,15 +108,32 @@ class SettingsController implements RequestHandlerInterface
         $errors = [];
 
         if (array_key_exists('lcoy-bot-platform.tick.frequency', $updates)) {
-            $frequency = (string) $updates['lcoy-bot-platform.tick.frequency'];
+            $frequency = $updates['lcoy-bot-platform.tick.frequency'];
 
-            if (! in_array($frequency, ['minute', '5min', '10min', '15min', '30min', 'hour'], true)) {
+            // 先判类型再比对，避免数组等脏值触发 Array to string conversion 警告。
+            if (! is_string($frequency) || ! in_array($frequency, ['minute', '5min', '10min', '15min', '30min', 'hour'], true)) {
                 $errors['lcoy-bot-platform.tick.frequency'] = '频率只支持 minute/5min/10min/15min/30min/hour。';
             }
         }
 
+        foreach (self::BOOLEAN_KEYS as $key) {
+            if (array_key_exists($key, $updates)
+                && filter_var($updates[$key], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === null
+            ) {
+                $errors[$key] = '必须是布尔值（true/false）。';
+            }
+        }
+
         foreach (['lcoy-bot-platform.runs.retention_days', 'lcoy-bot-platform.stale.minutes'] as $key) {
-            if (array_key_exists($key, $updates) && (int) $updates[$key] < 1) {
+            if (! array_key_exists($key, $updates)) {
+                continue;
+            }
+
+            // 严格整数校验："3abc"、"3.5" 之类不能被 (int) 静默截断后接受；
+            // filter_var 会把布尔 true 转成 1，布尔值单独拒绝。
+            if (is_bool($updates[$key])
+                || filter_var($updates[$key], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false
+            ) {
                 $errors[$key] = '必须是不小于 1 的整数。';
             }
         }
@@ -137,9 +155,15 @@ class SettingsController implements RequestHandlerInterface
                 continue;
             }
 
-            $value = (int) $updates[$key];
+            $valid = is_bool($updates[$key])
+                ? false
+                : filter_var(
+                    $updates[$key],
+                    FILTER_VALIDATE_INT,
+                    ['options' => ['min_range' => $min, 'max_range' => $max]],
+                );
 
-            if ($value < $min || $value > $max) {
+            if ($valid === false) {
                 $errors[$key] = sprintf('必须是 %d..%d 的整数。', $min, $max);
             }
         }

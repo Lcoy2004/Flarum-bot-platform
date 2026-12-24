@@ -578,7 +578,11 @@
 
         /** 立即运行一次（入队，不等 cron）；便于扩展作者验证任务。 */
         function runTask(account, key) {
-            postTo(BP.runEndpoint, { taskKey: key, userId: account.userId })
+            // 先落库尚未保存的拖拽/配置改动，否则后端可能仍看不到刚挂上的任务。
+            flushSave(account)
+                .then(function () {
+                    return postTo(BP.runEndpoint, { taskKey: key, userId: account.userId });
+                })
                 .then(function (json) {
                     var run = (json.queued && json.queued[0]) || null;
                     toast(run
@@ -991,7 +995,8 @@
                 if (type === 'boolean') {
                     input = document.createElement('input');
                     input.type = 'checkbox';
-                    input.checked = !!task.config[name];
+                    // 未显式保存过时按 schema 的 default 展示，别把默认 true 画成未勾选。
+                    input.checked = task.config[name] != null ? !!task.config[name] : !!field.default;
                 } else if (type === 'number') {
                     input = document.createElement('input');
                     input.type = 'number';
@@ -1101,7 +1106,13 @@
 
         function moveAcross(fromUserId, toAccount, key, index) {
             var fromAccount = findAccount(fromUserId);
-            if (!fromAccount) return;
+            if (!fromAccount || fromAccount === toAccount) return;
+
+            // 目标已启用同一任务：保持两边原状，否则会从源机器人上被静默移除。
+            if (toAccount.tasks.some(function (t) { return t.key === key; })) {
+                toast('目标机器人已启用此任务', 'error');
+                return;
+            }
 
             var item = null;
             fromAccount.tasks = fromAccount.tasks.filter(function (t) {
@@ -1109,9 +1120,9 @@
                 return true;
             });
 
-            if (item && !toAccount.tasks.some(function (t) { return t.key === key; })) {
-                toAccount.tasks.splice(Math.min(index, toAccount.tasks.length), 0, item);
-            }
+            if (!item) return;
+
+            toAccount.tasks.splice(Math.min(index, toAccount.tasks.length), 0, item);
 
             renderBots();
             renderPool();
@@ -1123,29 +1134,48 @@
          * 保存该机器人的任务编排（顺序即启用顺序）。同一机器人的连续操作
          * 合并为一次请求，避免拖动过程中产生大量写请求。
          */
+        /** 真正发出一次 assign 保存；saving 节点可能因切换标签页脱离文档，访问前判空。 */
+        function saveAssignments(account, saving) {
+            return post({
+                action: 'assign',
+                userId: account.userId,
+                tasks: account.tasks.map(function (t) { return { key: t.key, config: t.config || {} }; })
+            }).then(function () {
+                if (saving) saving.textContent = '已保存';
+                setTimeout(function () {
+                    if (saving && saving.textContent === '已保存') saving.textContent = '';
+                }, 1800);
+            }).catch(function (err) {
+                if (saving) saving.textContent = '';
+                toast('保存失败：' + err.message + '（刷新页面可恢复）', 'error');
+                throw err;
+            });
+        }
+
         function persist(account) {
             clearTimeout(saveTimers[account.userId]);
 
             var saving = document.getElementById('bp-saving');
-            // 已离开面板标签页：放弃延迟保存，避免操作已卸载的 DOM。
-            if (!saving) return;
-            saving.textContent = '保存中…';
+            if (saving) saving.textContent = '保存中…';
 
             saveTimers[account.userId] = setTimeout(function () {
-                post({
-                    action: 'assign',
-                    userId: account.userId,
-                    tasks: account.tasks.map(function (t) { return { key: t.key, config: t.config || {} }; })
-                }).then(function () {
-                    saving.textContent = '已保存';
-                    setTimeout(function () {
-                        if (saving.textContent === '已保存') saving.textContent = '';
-                    }, 1800);
-                }).catch(function (err) {
-                    saving.textContent = '';
-                    toast('保存失败：' + err.message + '（刷新页面可恢复）', 'error');
-                });
+                delete saveTimers[account.userId];
+                // 即使标签页已切换到别处也照常保存，不静默丢弃改动；DOM 更新由判空保护。
+                saveAssignments(account, saving).catch(function () {});
             }, 180);
+        }
+
+        /** 若有尚未落库的延迟保存，立即发出；无待保存则立即 resolve。 */
+        function flushSave(account) {
+            if (!saveTimers[account.userId]) return Promise.resolve();
+
+            clearTimeout(saveTimers[account.userId]);
+            delete saveTimers[account.userId];
+
+            var saving = document.getElementById('bp-saving');
+            if (saving) saving.textContent = '保存中…';
+
+            return saveAssignments(account, saving);
         }
 
         // -- 池的拖放区（把任务拖回池 = 禁用） ------------------------------
@@ -1179,9 +1209,10 @@
 
         document.getElementById('bp-add-btn').addEventListener('click', function () {
             var input = document.getElementById('bp-add-user');
-            var userId = parseInt(input.value, 10);
+            // 严格整数：避免 "12.5" 被 parseInt 截断后误加 12 号用户。
+            var userId = Number(input.value);
 
-            if (!userId || userId < 1) {
+            if (!Number.isInteger(userId) || userId < 1) {
                 toast('请输入有效的用户 ID', 'error');
                 return;
             }

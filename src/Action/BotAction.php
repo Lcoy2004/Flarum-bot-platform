@@ -127,7 +127,9 @@ class BotAction
     {
         $discussion = $this->findDiscussion($actor, $discussionId, ['firstPost']);
 
-        $firstPostId = (int) ($discussion['relationships']['firstPost']['data']['id'] ?? 0);
+        $firstPostId = $discussion === null
+            ? 0
+            : (int) ($discussion['relationships']['firstPost']['data']['id'] ?? 0);
 
         if ($firstPostId === 0) {
             throw new BotActionFailed(sprintf(
@@ -523,7 +525,14 @@ class BotAction
         $out = [];
 
         foreach ($ids as $id) {
-            $n = (int) $id;
+            // 只接受整数或纯数字字符串；"12abc" 之类脏值忽略，不截断成别的用户。
+            if (is_int($id)) {
+                $n = $id;
+            } elseif (is_string($id) && ctype_digit(trim($id))) {
+                $n = (int) trim($id);
+            } else {
+                continue;
+            }
 
             if ($n > 0 && $n !== $exclude) {
                 $out[] = $n;
@@ -865,9 +874,11 @@ class BotAction
      */
     public function discussionPosts(User $actor, int $discussionId, array $queryParams = []): array
     {
-        return $this->get($actor, '/posts', [
-            'filter' => ['discussion' => $discussionId],
-        ] + $queryParams);
+        // 合并而非覆盖调用方传入的 filter（如 filter[near]、filter[q]）。
+        $filter = is_array($queryParams['filter'] ?? null) ? $queryParams['filter'] : [];
+        $filter['discussion'] = $discussionId;
+
+        return $this->get($actor, '/posts', ['filter' => $filter] + $queryParams);
     }
 
     /**
@@ -932,6 +943,20 @@ class BotAction
                 strtoupper($method),
                 $path,
                 $this->describeErrors($payload['errors']),
+            ));
+        }
+
+        // 非 JSON:API 的失败响应（如 PHP 致命错误 HTML / 502 页面）没有 errors 字段，
+        // 不能当作成功返回。
+        $status = $response->getStatusCode();
+
+        if ($status >= 400) {
+            throw new BotActionFailed(sprintf(
+                '机器人「%s」执行 %s %s 失败：HTTP %d（响应不是有效的 JSON:API 错误体）。',
+                $this->actorLabel($actor),
+                strtoupper($method),
+                $path,
+                $status,
             ));
         }
 
@@ -1096,12 +1121,36 @@ class BotAction
      */
     private function readPayload(User $actor, string $path, array $queryParams = []): array
     {
-        return $this->decode(
-            $this->client
+        try {
+            $response = $this->client
                 ->withActor($this->cleanActor($actor))
                 ->withQueryParams($queryParams)
-                ->send('GET', $path),
-        );
+                ->send('GET', $path);
+        } catch (\Throwable $e) {
+            // 与 request() 一致：传输/管线异常也统一转成 BotActionFailed，
+            // 调用方只需要处理一种异常。
+            throw new BotActionFailed(sprintf(
+                '机器人「%s」读取 %s 失败：%s',
+                $this->actorLabel($actor),
+                $path,
+                $e->getMessage(),
+            ), 0, $e);
+        }
+
+        $payload = $this->decode($response);
+        $status = $response->getStatusCode();
+
+        if ($status >= 400 && empty($payload['errors'])) {
+            // 非 JSON:API 错误体（HTML 错误页等）：不能静默当作空结果/404。
+            throw new BotActionFailed(sprintf(
+                '机器人「%s」读取 %s 失败：HTTP %d（响应不是有效的 JSON:API 错误体）。',
+                $this->actorLabel($actor),
+                $path,
+                $status,
+            ));
+        }
+
+        return $payload;
     }
 
     /**

@@ -95,17 +95,21 @@ class PanelController implements RequestHandlerInterface
         $items = [];
 
         foreach ($this->registry->all() as $type) {
-            $items[] = [
-                'key' => $type->getKey(),
-                'label' => $type->getLabel(),
-                'schedule' => $type->getSchedule(),
-                'events' => $type->getEvents(),
-                'capabilities' => $type->getRequiredCapabilities(),
-                'provider' => $type::class,
-                // 来源扩展：界面用它回答「扩展是否成功加载」。
-                'source' => $this->sources->resolve($type::class),
-                'schema' => $type->getConfigSchema(),
-            ];
+            try {
+                $items[] = [
+                    'key' => $type->getKey(),
+                    'label' => $type->getLabel(),
+                    'schedule' => $type->getSchedule(),
+                    'events' => $type->getEvents(),
+                    'capabilities' => $type->getRequiredCapabilities(),
+                    'provider' => $type::class,
+                    // 来源扩展：界面用它回答「扩展是否成功加载」。
+                    'source' => $this->sources->resolve($type::class),
+                    'schema' => $type->getConfigSchema(),
+                ];
+            } catch (\Throwable) {
+                // 单个任务类型的元数据方法抛错只跳过它，不让整个面板 500。
+            }
         }
 
         usort($items, static fn (array $a, array $b): int => strcmp($a['label'], $b['label']));

@@ -66,6 +66,41 @@ final class TaskTypeRegistryTest extends TestCase
         $registry->all();
     }
 
+    public function test_broken_constructor_is_isolated_and_not_retried(): void
+    {
+        $calls = 0;
+
+        $registry = new TaskTypeRegistry(
+            [ExplodingFactoryTask::class, CronTask::class],
+            static function (string $class) use (&$calls): FakeTask {
+                $calls++;
+
+                if ($class === ExplodingFactoryTask::class) {
+                    throw new \RuntimeException('依赖解析失败');
+                }
+
+                return new $class();
+            },
+        );
+
+        // 一个任务类型构造失败不能拖垮其他任务；全部失败时也不重复重试。
+        self::assertSame(['cron-task'], array_keys($registry->all()));
+        self::assertSame(['cron-task'], array_keys($registry->all()));
+        self::assertSame(2, $calls);
+    }
+
+    public function test_broken_schedule_or_event_declaration_is_isolated(): void
+    {
+        $registry = new TaskTypeRegistry(
+            [CronTask::class, BrokenScheduleTask::class, BrokenEventsTask::class, EventOnlyTask::class],
+            static fn (string $class) => new $class(),
+        );
+
+        // 单个扩展的 getSchedule()/getEvents() 抛错只跳过它自己，不让整分钟心跳崩掉。
+        self::assertSame(['cron-task'], array_keys($registry->scheduled()));
+        self::assertSame(['event-task'], array_keys($registry->forEvent(\Flarum\Post\Event\Posted::class)));
+    }
+
     public function test_scheduled_and_event_views(): void
     {
         $registry = new TaskTypeRegistry(
@@ -110,5 +145,39 @@ final class EventOnlyTask extends FakeTask
     public function getEvents(): array
     {
         return [\Flarum\Post\Event\Posted::class];
+    }
+}
+
+final class ExplodingFactoryTask extends FakeTask
+{
+    public function getKey(): string
+    {
+        return 'exploding';
+    }
+}
+
+final class BrokenScheduleTask extends FakeTask
+{
+    public function getKey(): string
+    {
+        return 'broken-schedule';
+    }
+
+    public function getSchedule(): ?string
+    {
+        throw new \RuntimeException('坏掉的 getSchedule');
+    }
+}
+
+final class BrokenEventsTask extends FakeTask
+{
+    public function getKey(): string
+    {
+        return 'broken-events';
+    }
+
+    public function getEvents(): array
+    {
+        throw new \RuntimeException('坏掉的 getEvents');
     }
 }

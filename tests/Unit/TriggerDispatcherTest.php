@@ -179,6 +179,42 @@ final class TriggerDispatcherTest extends DatabaseTestCase
         self::assertSame(0, TaskRun::query()->count(), '校验失败不能占用');
     }
 
+    public function test_throwing_validate_context_only_invalidates_that_entry(): void
+    {
+        $bot = $this->makeBot(7, true, null);
+        $queue = new SpyQueue();
+
+        $throwing = new class extends FakeTask {
+            public function getKey(): string
+            {
+                return 'throwing';
+            }
+
+            public function validateContext(array $context): ?string
+            {
+                throw new \RuntimeException('扩展校验代码炸了');
+            }
+        };
+
+        $dispatcher = new TriggerDispatcher(new RunManager(new NullLogger()), $queue);
+        $good = new FakeTask('fake');
+
+        $results = $dispatcher->enqueueBatch([
+            ['type' => $good, 'bot' => $bot, 'context' => ['task_key' => 'fake', 'bot_user_id' => 7], 'dedupe_key' => 'fake|7|a'],
+            ['type' => $throwing, 'bot' => $bot, 'context' => ['task_key' => 'throwing', 'bot_user_id' => 7], 'dedupe_key' => 'throwing|7|a'],
+            ['type' => $good, 'bot' => $bot, 'context' => ['task_key' => 'fake', 'bot_user_id' => 7, 'occurrence' => 'b'], 'dedupe_key' => 'fake|7|b'],
+        ]);
+
+        self::assertTrue($results[0]->queued());
+        self::assertSame(DispatchResult::INVALID, $results[1]->status);
+        self::assertStringContainsString('扩展校验代码炸了', (string) $results[1]->reason);
+        self::assertTrue($results[2]->queued());
+
+        // 坏条目不影响同批其他条目：已占用的两条照常共享一个 Drain 信号。
+        self::assertCount(1, $queue->pushed);
+        self::assertSame(2, TaskRun::query()->count());
+    }
+
     public function test_push_failure_releases_claim_and_rethrows(): void
     {
         $bot = $this->makeBot(7, true, null);

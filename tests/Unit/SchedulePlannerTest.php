@@ -135,6 +135,29 @@ final class SchedulePlannerTest extends DatabaseTestCase
         self::assertSame(7, $triggers[0]['bot']->user_id);
     }
 
+    public function test_invalid_cron_is_skipped_without_blocking_other_tasks(): void
+    {
+        $bot = $this->makeBot(7, true, ['fake' => [], 'bad-cron' => []]);
+        $registry = new TaskTypeRegistry(
+            [BadCronFixture::class, CronFixture::class],
+            static fn (string $class) => $class === BadCronFixture::class
+                ? new BadCronFixture()
+                : new CronFixture('*/10 * * * *'),
+        );
+
+        $triggers = $this->plan(
+            $registry,
+            [$bot],
+            '2026-01-01 12:00:00',
+            '2026-01-01 12:10:00',
+        );
+
+        // 坏 cron 只跳过自己，同 tick 里正常的任务照常规划。
+        self::assertCount(1, $triggers);
+        self::assertSame('fake', $triggers[0]['type']->getKey());
+        self::assertSame('2026-01-01 12:10', $triggers[0]['occurrence']);
+    }
+
     public function test_no_scheduled_tasks_yields_nothing(): void
     {
         $bot = $this->makeBot(7, true, ['fake' => []]);
@@ -205,5 +228,18 @@ final class EventOnlyFixture extends FakeTask
     public function getEvents(): array
     {
         return [\Flarum\Post\Event\Posted::class];
+    }
+}
+
+final class BadCronFixture extends FakeTask
+{
+    public function getKey(): string
+    {
+        return 'bad-cron';
+    }
+
+    public function getSchedule(): ?string
+    {
+        return 'not a valid cron';
     }
 }

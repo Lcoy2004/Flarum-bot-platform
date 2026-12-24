@@ -42,16 +42,20 @@ class TasksController implements RequestHandlerInterface
         $items = [];
 
         foreach ($this->registry->all() as $type) {
-            $items[] = [
-                'key' => $type->getKey(),
-                'label' => $type->getLabel(),
-                'requiredCapabilities' => $type->getRequiredCapabilities(),
-                'schedule' => $type->getSchedule(),
-                'events' => $type->getEvents(),
-                'configSchema' => $type->getConfigSchema(),
-                'provider' => $type::class,
-                'source' => $this->sources->resolve($type::class),
-            ];
+            try {
+                $items[] = [
+                    'key' => $type->getKey(),
+                    'label' => $type->getLabel(),
+                    'requiredCapabilities' => $type->getRequiredCapabilities(),
+                    'schedule' => $type->getSchedule(),
+                    'events' => $type->getEvents(),
+                    'configSchema' => $type->getConfigSchema(),
+                    'provider' => $type::class,
+                    'source' => $this->sources->resolve($type::class),
+                ];
+            } catch (\Throwable) {
+                // 单个任务类型的元数据方法抛错只跳过它，不让整个 API 500。
+            }
         }
 
         return Json::respond(['rows' => $items, 'total' => count($items)]);

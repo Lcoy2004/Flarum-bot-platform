@@ -49,7 +49,24 @@ class ManualRunController implements RequestHandlerInterface
 
         $body = (array) $request->getParsedBody();
         $taskKey = (string) ($body['taskKey'] ?? '');
-        $userId = (int) ($body['userId'] ?? 0);
+
+        // userId 省略/0/空串表示全部订阅机器人；其余必须是正整数，
+        // 避免 "12abc" 之类的脏输入被 (int) 静默转成 0 后误跑全部机器人。
+        $rawUserId = $body['userId'] ?? null;
+        $userId = 0;
+
+        if ($rawUserId !== null && $rawUserId !== '' && $rawUserId !== 0 && $rawUserId !== '0') {
+            // filter_var 会把布尔 true 转成 1，布尔值单独拒绝。
+            $parsed = is_bool($rawUserId)
+                ? false
+                : filter_var($rawUserId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+            if ($parsed === false) {
+                return Json::respond(['ok' => false, 'error' => 'userId 必须是正整数。'], 422);
+            }
+
+            $userId = (int) $parsed;
+        }
 
         $type = $this->registry->get($taskKey);
 
@@ -128,8 +145,19 @@ class ManualRunController implements RequestHandlerInterface
             ];
         }
 
+        if ($queued === []) {
+            // 全部目标都被校验或去重拒绝：用 422 明确返回原因，
+            // 面板/集成方才能显示“为什么没跑”，而不是一个模糊的 HTTP 200。
+            return Json::respond([
+                'ok' => false,
+                'error' => (string) ($skipped[0]['reason'] ?? '没有可入队的运行。'),
+                'queued' => [],
+                'skipped' => $skipped,
+            ], 422);
+        }
+
         return Json::respond([
-            'ok' => $queued !== [],
+            'ok' => true,
             'queued' => $queued,
             'skipped' => $skipped,
         ]);
@@ -143,9 +171,9 @@ class ManualRunController implements RequestHandlerInterface
     private function targets(string $taskKey, int $userId): array
     {
         if ($userId > 0) {
-            $account = BotAccount::query()
-                ->where('user_id', $userId)
-                ->where('is_enabled', true)
+            // 与「全部订阅者」路径同口径：账号启用且对应 user 仍存在。
+            $account = $this->bots->enabledQuery()
+                ->where(BotAccount::TABLE.'.user_id', $userId)
                 ->first();
 
             return $account !== null && $account->taskEnabled($taskKey) ? [$account] : [];
