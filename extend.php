@@ -18,6 +18,7 @@ use Flarum\Extend;
 use Flarum\Post\Event\Posted;
 use Lcoy\BotPlatform\Admin\AccountController;
 use Lcoy\BotPlatform\Admin\AccountsController;
+use Lcoy\BotPlatform\Admin\ActionsController;
 use Lcoy\BotPlatform\Admin\ManualRunController;
 use Lcoy\BotPlatform\Admin\PanelActionController;
 use Lcoy\BotPlatform\Admin\PanelController;
@@ -120,8 +121,9 @@ return [
     (new Extend\Routes('api'))
         ->get('/bot-platform/accounts', 'lcoy.bot-platform.accounts.index', AccountsController::class)
         ->post('/bot-platform/accounts', 'lcoy.bot-platform.accounts.store', AccountsController::class)
-        ->delete('/bot-platform/accounts/{id}', 'lcoy.bot-platform.accounts.delete', AccountController::class)
+        ->delete('/bot-platform/accounts/{userId}', 'lcoy.bot-platform.accounts.delete', AccountController::class)
         ->get('/bot-platform/tasks', 'lcoy.bot-platform.tasks.index', TasksController::class)
+        ->get('/bot-platform/actions', 'lcoy.bot-platform.actions.index', ActionsController::class)
         ->get('/bot-platform/runs', 'lcoy.bot-platform.runs.index', RunsController::class)
         ->get('/bot-platform/stats', 'lcoy.bot-platform.stats', StatsController::class)
         ->post('/bot-platform/run', 'lcoy.bot-platform.run', ManualRunController::class)

@@ -34,7 +34,7 @@ class RunsController implements RequestHandlerInterface
         $params = $request->getQueryParams();
         $page = max(1, (int) ($params['page'] ?? 1));
 
-        $query = TaskRun::query()->orderByDesc(TaskRun::TABLE.'.id');
+        $query = TaskRun::query();
 
         // 筛选值一律白名单校验：查询参数不可信，未知值按“不筛选”处理。
         $taskKey = isset($params['task']) && is_string($params['task']) ? $params['task'] : null;
@@ -58,13 +58,30 @@ class RunsController implements RequestHandlerInterface
             $query->where(TaskRun::TABLE.'.bot_user_id', $botUserId);
         }
 
+        // COUNT 不带 ORDER BY，排序只用于当前页查询。
         $total = (clone $query)->toBase()->count();
         $pageCount = max(1, (int) ceil($total / self::PER_PAGE));
 
         // 页码越界时回落到最后一页，避免管理员看到空表。
         $page = min($page, $pageCount);
 
-        $rows = $query->forPage($page, self::PER_PAGE)->get();
+        // 不取 context：执行上下文可能很大，列表页用不到。
+        $rows = $query
+            ->orderByDesc(TaskRun::TABLE.'.id')
+            ->forPage($page, self::PER_PAGE)
+            ->get([
+                TaskRun::TABLE.'.id',
+                TaskRun::TABLE.'.task_key',
+                TaskRun::TABLE.'.bot_user_id',
+                TaskRun::TABLE.'.status',
+                TaskRun::TABLE.'.dedupe_key',
+                TaskRun::TABLE.'.attempts',
+                TaskRun::TABLE.'.error',
+                TaskRun::TABLE.'.payload',
+                TaskRun::TABLE.'.claimed_at',
+                TaskRun::TABLE.'.started_at',
+                TaskRun::TABLE.'.finished_at',
+            ]);
 
         $items = [];
 

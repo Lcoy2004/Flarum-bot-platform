@@ -48,7 +48,13 @@ class ManualRunController implements RequestHandlerInterface
         RequestUtil::getActor($request)->assertAdmin();
 
         $body = (array) $request->getParsedBody();
-        $taskKey = (string) ($body['taskKey'] ?? '');
+        $rawTaskKey = $body['taskKey'] ?? null;
+
+        if (! is_string($rawTaskKey) || $rawTaskKey === '') {
+            return Json::respond(['ok' => false, 'error' => '缺少有效的 taskKey。'], 422);
+        }
+
+        $taskKey = $rawTaskKey;
 
         // userId 省略/0/空串表示全部订阅机器人；其余必须是正整数，
         // 避免 "12abc" 之类的脏输入被 (int) 静默转成 0 后误跑全部机器人。
@@ -56,16 +62,13 @@ class ManualRunController implements RequestHandlerInterface
         $userId = 0;
 
         if ($rawUserId !== null && $rawUserId !== '' && $rawUserId !== 0 && $rawUserId !== '0') {
-            // filter_var 会把布尔 true 转成 1，布尔值单独拒绝。
-            $parsed = is_bool($rawUserId)
-                ? false
-                : filter_var($rawUserId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $parsed = Input::positiveInt($rawUserId);
 
-            if ($parsed === false) {
+            if ($parsed === null) {
                 return Json::respond(['ok' => false, 'error' => 'userId 必须是正整数。'], 422);
             }
 
-            $userId = (int) $parsed;
+            $userId = $parsed;
         }
 
         $type = $this->registry->get($taskKey);

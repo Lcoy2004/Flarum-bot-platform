@@ -36,7 +36,7 @@ class AccountController implements RequestHandlerInterface
     {
         RequestUtil::getActor($request)->assertAdmin();
 
-        $userId = (int) $request->getAttribute('id');
+        $userId = (int) $request->getAttribute('userId');
 
         if ($error = $this->registrar->deregister($userId)) {
             return Json::respond(['error' => $error], 404);

@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Lcoy\BotPlatform\Admin;
 
 use Flarum\Http\RequestUtil;
+use Flarum\Http\UrlGenerator;
 use Laminas\Diactoros\Response\RedirectResponse;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -27,10 +28,18 @@ use Psr\Http\Server\RequestHandlerInterface;
  */
 class PanelRedirectController implements RequestHandlerInterface
 {
+    public function __construct(
+        private readonly UrlGenerator $url,
+    ) {
+    }
+
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
         RequestUtil::getActor($request)->assertAdmin();
 
-        return new RedirectResponse('/admin#/extension/lcoy-bot-platform?tab=panel');
+        // 与面板片段共用同一路径解析（只取 path，避免反向代理/域名不一致）。
+        $adminBase = PanelController::pathOf($this->url, 'admin', '/admin');
+
+        return new RedirectResponse($adminBase.'#/extension/lcoy-bot-platform?tab=panel');
     }
 }

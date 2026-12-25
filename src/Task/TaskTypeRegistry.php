@@ -30,6 +30,9 @@ use Psr\Log\LoggerInterface;
  */
 class TaskTypeRegistry
 {
+    /** task_key 列宽（varchar(100)）。 */
+    public const MAX_KEY_LENGTH = 100;
+
     /** @var array<string, BotTaskType> key => 实例（按 getKey() 索引） */
     private array $instances = [];
 
@@ -147,6 +150,18 @@ class TaskTypeRegistry
                     '[bot-platform] 跳过无法构建的任务类型 %s：%s',
                     $class,
                     $e->getMessage(),
+                ));
+
+                continue;
+            }
+
+            // 数据库字段：task_key varchar(100)、dedupe_key varchar(190)（含前缀）。
+            // key 过长/为空会让运行记录写入失败；契约违规的类型直接跳过。
+            if ($key === '' || mb_strlen($key) > self::MAX_KEY_LENGTH) {
+                $this->log?->warning(sprintf(
+                    '[bot-platform] 跳过任务类型 %s：key 必须为 1..%d 个字符的非空字符串。',
+                    $class,
+                    self::MAX_KEY_LENGTH,
                 ));
 
                 continue;

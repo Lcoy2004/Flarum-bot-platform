@@ -146,7 +146,9 @@
             var host = vnode.dom;
             var state = vnode.state;
 
-            fetch('/admin/bot-platform/fragment', {
+            var adminBase = String(app.forum.attribute('adminUrl') || '/admin').replace(/\/$/, '');
+
+            fetch(adminBase + '/bot-platform/fragment', {
                 credentials: 'same-origin',
                 headers: { Accept: 'text/html' }
             }).then(function (res) {
@@ -364,7 +366,7 @@
     // 链接跳转，不整页跳转。按钮与提示合成一个视觉块。
     extender.customSetting(function () {
         return m('div', { className: 'BpPanelEntry' }, [
-            Link.component({
+            m(Link, {
                 href: app.route('extension', { id: EXTENSION_ID, tab: PANEL_TAB }),
                 className: 'Button Button--primary'
             }, text('panel_open_button')),

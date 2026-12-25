@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Lcoy\BotPlatform\Admin;
 
 use Flarum\Http\RequestUtil;
+use Flarum\Http\UrlGenerator;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Illuminate\Contracts\View\Factory;
 use Laminas\Diactoros\Response;
@@ -51,6 +52,7 @@ class PanelController implements RequestHandlerInterface
         private readonly BotAccountService $bots,
         private readonly SettingsRepositoryInterface $settings,
         private readonly RunStats $stats,
+        private readonly UrlGenerator $url,
     ) {
     }
 
@@ -64,6 +66,10 @@ class PanelController implements RequestHandlerInterface
             'csrfToken' => (string) $request->getAttribute('session')->token(),
             'tasks' => $this->tasks(),
             'accounts' => $accounts,
+            // 由站点路由配置推导根相对路径，兼容子目录部署与自定义 admin/api 路径。
+            'panelEndpoint' => self::pathOf($this->url, 'admin', '/admin').'/bot-platform/panel',
+            'runEndpoint' => self::pathOf($this->url, 'api', '/api').'/bot-platform/run',
+            'runsEndpoint' => self::pathOf($this->url, 'api', '/api').'/bot-platform/runs',
             'settings' => $this->settings(),
             // 复用上面已查出的账号列表统计规模，避免重复查询 bot_accounts。
             'stats' => $this->stats->snapshot([
@@ -82,6 +88,19 @@ class PanelController implements RequestHandlerInterface
             ->withHeader('Content-Type', 'text/html; charset=utf-8')
             // 面板反映实时状态，避免浏览器缓存旧数据。
             ->withHeader('Cache-Control', 'no-store');
+    }
+
+    /**
+     * 取某路由集合根地址的 path 部分（以 / 开头、无尾斜杠）。
+     *
+     * 供面板片段（拼端点）与旧地址重定向（拼 admin 根路径）共用，
+     * 统一兼容子目录部署与自定义 admin/api 路径。
+     */
+    public static function pathOf(UrlGenerator $url, string $collection, string $fallback): string
+    {
+        $path = parse_url($url->to($collection)->base(), PHP_URL_PATH);
+
+        return is_string($path) && $path !== '' ? rtrim($path, '/') : $fallback;
     }
 
     /**
@@ -169,19 +188,19 @@ class PanelController implements RequestHandlerInterface
             'retentionDays' => (int) $this->settings->get('lcoy-bot-platform.runs.retention_days', 30),
             'staleMinutes' => (int) $this->settings->get('lcoy-bot-platform.stale.minutes', 120),
             'ignoreBotActors' => (bool) $this->settings->get('lcoy-bot-platform.events.ignore_bot_actors', true),
-            'batchSize' => max(
+            'batchSize' => BotDrainJob::clampSetting(
+                $this->settings,
+                BotDrainJob::BATCH_SIZE_KEY,
+                BotDrainJob::BATCH_SIZE_DEFAULT,
                 BotDrainJob::BATCH_SIZE_MIN,
-                min(
-                    BotDrainJob::BATCH_SIZE_MAX,
-                    (int) $this->settings->get(BotDrainJob::BATCH_SIZE_KEY, BotDrainJob::BATCH_SIZE_DEFAULT),
-                ),
+                BotDrainJob::BATCH_SIZE_MAX,
             ),
-            'concurrency' => max(
+            'concurrency' => BotDrainJob::clampSetting(
+                $this->settings,
+                BotDrainJob::CONCURRENCY_KEY,
+                BotDrainJob::CONCURRENCY_DEFAULT,
                 BotDrainJob::CONCURRENCY_MIN,
-                min(
-                    BotDrainJob::CONCURRENCY_MAX,
-                    (int) $this->settings->get(BotDrainJob::CONCURRENCY_KEY, BotDrainJob::CONCURRENCY_DEFAULT),
-                ),
+                BotDrainJob::CONCURRENCY_MAX,
             ),
             'groupId' => (int) $group->id,
             'groupName' => $group->name_singular,

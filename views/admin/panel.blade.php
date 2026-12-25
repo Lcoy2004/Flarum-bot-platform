@@ -496,9 +496,9 @@
         csrf: @json($csrfToken),
         tasks: @json($tasks),
         accounts: @json($accounts),
-        endpoint: @json('/admin/bot-platform/panel'),
-        runEndpoint: @json('/api/bot-platform/run'),
-        runsEndpoint: @json('/api/bot-platform/runs'),
+        endpoint: @json($panelEndpoint),
+        runEndpoint: @json($runEndpoint),
+        runsEndpoint: @json($runsEndpoint),
     };
 </script>
 <script>

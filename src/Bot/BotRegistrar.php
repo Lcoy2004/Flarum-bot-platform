@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Lcoy\BotPlatform\Bot;
 
 use Flarum\User\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 
 /**
  * 机器人账号的注册与注销（唯一入口）。
@@ -38,11 +39,21 @@ class BotRegistrar
     /**
      * 注册一个机器人账号。
      *
+     * 初始字段与写入同事务完成：账号 API 可在注册时直接带入启停/人格/
+     * 任务配置/权重，避免“先注册再更新”的二次写库与半成品窗口。
+     *
+     * @param int|null $priority 调度权重 1..100；null 使用默认值
+     *
      * @return array{0: BotAccount|null, 1: string|null}
      *         成功返回 [账号, null]；失败返回 [null, 可读原因]。
      */
-    public function register(int $userId): array
-    {
+    public function register(
+        int $userId,
+        bool $enabled = true,
+        ?string $persona = null,
+        ?array $taskConfig = null,
+        ?int $priority = null,
+    ): array {
         if ($userId <= 0) {
             return [null, '请填写有效的用户 ID。'];
         }
@@ -62,12 +73,23 @@ class BotRegistrar
             return [null, sprintf('用户 #%d 已经是机器人账号。', $userId)];
         }
 
-        $account = $this->bots->upsert($userId, true, null, null);
+        // 账号记录与入组必须同成同败：避免留下「已接管但不在 Bots 分组、
+        // 权限检查全部失败」的半成品账号。并发双击注册由唯一索引兜底，
+        // 撞约束时整体回滚并返回同一可读错误。
+        $connection = BotAccount::query()->getConnection();
 
-        // 全自动：新机器人立即加入 Bot 分组，管理员只需按任务要求授权一次。
-        $this->groups->addUser($userId);
+        try {
+            return $connection->transaction(function () use ($userId, $enabled, $persona, $taskConfig, $priority): array {
+                $account = $this->bots->upsert($userId, $enabled, $persona, $taskConfig, $priority);
 
-        return [$account, null];
+                // 全自动：新机器人立即加入 Bot 分组，管理员只需按任务要求授权一次。
+                $this->groups->addUser($userId);
+
+                return [$account, null];
+            });
+        } catch (UniqueConstraintViolationException) {
+            return [null, sprintf('用户 #%d 已经是机器人账号。', $userId)];
+        }
     }
 
     /**
@@ -77,18 +99,21 @@ class BotRegistrar
      */
     public function deregister(int $userId): ?string
     {
-        $account = BotAccount::query()->where('user_id', $userId)->first();
+        // 删账号与退组同成同败：避免留下“已不是机器人却仍在 Bots 分组”。
+        return BotAccount::query()->getConnection()->transaction(function () use ($userId): ?string {
+            $account = BotAccount::query()->where('user_id', $userId)->first();
 
-        if ($account === null) {
-            return sprintf('用户 #%d 不是已注册的机器人账号。', $userId);
-        }
+            if ($account === null) {
+                return sprintf('用户 #%d 不是已注册的机器人账号。', $userId);
+            }
 
-        $account->delete();
-        $this->bots->flush();
+            $account->delete();
 
-        // 与注册对称：退组避免“已不是机器人却仍具备机器人能力”。
-        $this->groups->removeUser($userId);
+            // 与注册对称：退组避免“已不是机器人却仍具备机器人能力”。
+            $this->groups->removeUser($userId);
+            $this->bots->flush();
 
-        return null;
+            return null;
+        });
     }
 }

@@ -61,7 +61,7 @@ php flarum migrate
 - `lcoy_bot_accounts`：机器人账号（静态配置）
 - `lcoy_bot_task_runs`：运行记录（动态状态，`dedupe_key` 唯一索引）
 - 名为 `Bots` 的隐藏分组（ID 写入设置 `lcoy-bot-platform.group_id`），不授予任何权限
-- 各项查询索引（状态/时间、机器人分页、任务/状态筛选）
+- 各项查询索引（`(status, created_at)` 覆盖统计窗口、`(task_key, status, id)` 覆盖筛选+分页排序、机器人与去重索引）
 
 ### 2.2 运行前置（必须）
 
@@ -255,7 +255,7 @@ public function execute(array $context, User $actor): void
 `BotAction` 通过 Flarum 内部 `Api\Client`（`withActor($actor)`）发起 JSON:API 请求：授权、校验、事件、通知、限流、格式化全部原生触发，无需 access token。**不要绕过 Gate 直接写库**；确实需要进程内写入时必须自行保留 `assertCan` 与 `Saving` 等事件派发。
 
 - 任何失败抛 `BotActionFailed`，消息可直接进 `error` 列，带 `[403]` / `[404]` / `[422]` 等状态码；
-- 写操作非幂等（`reply`、`startDiscussion` 等）：重试可能重复执行，需用 `dedupeKey()` 或「先查后写」防护（API.md §6）；
+- 写操作非幂等（`reply`、`startDiscussion` 等）：重试可能重复执行，需用 `dedupeKey()` 或「先查后写」防护（API.md §5.3）；
 - 全部方法、参数、权限与示例见 [API.md](API.md)（41 个方法：内容 / 可见性 / 标签 / 私密讨论 / 互动 / 私信 / 查询 / 兜底）。
 
 ### 5.4 配置表单：声明即渲染
@@ -295,6 +295,36 @@ public function getConfigSchema(): array
 | 面板没有你的任务 | `BotTaskTypes` 未写进 extend.php / 扩展未启用 / `getKey()` 抛错 |
 | 卡片显示「未注册」 | 扩展被禁用/移除，但机器人 `task_config` 仍留着该 key |
 | `source.title` 是类名而非扩展名 | 类文件不在 `vendor/<vendor>/<package>/` 下，不影响运行 |
+
+### 5.6 把扩展能力暴露为机器人动作
+
+任务描述「什么时候做什么」，动作（Action Provider）描述「一个可复用的论坛能力」。任何扩展都可以实现 `Lcoy\BotPlatform\Contracts\BotActionHandler`，再用 `(new \Lcoy\BotPlatform\Extend\BotActions())->add(YourAction::class)` 注册；之后任务或其他扩展都能通过 `BotAction::action($actor, 'your-ext:resource.verb', $input, $context)` 调用，无需平台逐个适配：
+
+```php
+final class CreatePostAction implements \Lcoy\BotPlatform\Contracts\BotActionHandler
+{
+    public function __construct(private readonly \Lcoy\BotPlatform\Action\BotAction $actions) {}
+
+    public function name(): string { return 'blog:post.create'; }
+
+    public function describe(): array
+    {
+        return [
+            'label' => '创建文章',
+            'group' => 'blog',
+            'capabilities' => ['blog.createPost'],
+            'input' => ['title' => ['type' => 'string', 'required' => true]],
+        ];
+    }
+
+    public function handle(\Flarum\User\User $actor, array $input, \Lcoy\BotPlatform\Contracts\ActionContext $context): mixed
+    {
+        return $this->actions->request($actor, 'POST', '/blog-posts', [/* JSON:API 载荷 */]);
+    }
+}
+```
+
+一个扩展有多个动作时，可实现 `Lcoy\BotPlatform\Contracts\BotActionProvider`，在 `handlers()` 里一次返回多个 `BotActionHandler`（内置 tags/likes/messages/byobu 即如此），注册方式相同。契约字段、`describe()`/`input` schema、错误语义、内置动作清单与命名/覆盖规则见 [API.md §6](API.md#6-扩展动作接入action-provider)。
 
 ---
 
@@ -432,6 +462,7 @@ public function buildContext(object $event): array
 | `POST /api/bot-platform/accounts` | 注册/更新：`userId`、`isEnabled`（默认 true）、`priority`（1..100，省略时新建默认 50/更新保持）、`persona`、`taskConfig`（键⇒配置数组）。新注册拒绝管理员、自动入组 |
 | `DELETE /api/bot-platform/accounts/{userId}` | 注销（按用户 ID）：删接管声明、退 Bot 分组，不动用户 |
 | `GET /api/bot-platform/tasks` | 已注册任务：`key,label,requiredCapabilities,schedule,events,configSchema,provider,source{id,title}` |
+| `GET /api/bot-platform/actions` | 已注册动作目录：`name,label,description,group,capabilities,input,provider,source{id,title}` |
 | `GET /api/bot-platform/runs?page=&task=&status=&bot=` | 运行记录分页（每页 20；行含 `error`、`payload` 与各时间戳） |
 | `GET /api/bot-platform/stats` | 快照：`tasks`、`bots{total,enabled}`、`runs{last24h,last7d,retained}`（各状态计数 + `total`）、`successRate7d` |
 | `POST /api/bot-platform/run` | 立即触发：`{taskKey, userId?}` → `{ok, queued:[{userId,runId}], skipped:[{userId,reason}]}` |
@@ -505,6 +536,21 @@ $table->index(['bot_user_id', 'created_at'], 'lcoy_xxx_bot_time');
 
 **何时才动平台表**：跨机器人运维查询变痛时（`task_config` 是 JSON 无法索引），再把最常查字段提升为列/索引表；之前不为想象规模加结构。
 
+### 10.1 主动适配与第三方适配如何协调
+
+平台主动适配（内置 Provider）与第三方扩展适配**共用同一契约、同一注册表、同一权限与审计链路**，不是两套机制：
+
+| 关注点 | 约定 |
+|---|---|
+| 动作命名 | `扩展id:资源.动作`，全局唯一、1..100 字符；`core:` / `lcoy:` / `bot-platform:` 为平台核心保留前缀，仅内置 Provider 可注册；面向上游扩展的适配用上游前缀（`tags:`、`likes:`、`messages:`、`byobu:`），第三方自己的动作用自身扩展 ID 前缀 |
+| 优先级 | 内置适配以 `priority = 0` 注册为基线；第三方 `Extend\BotActions::add()` 默认 `priority = 100`，同名即显式覆盖内置（记 warning，目录 `provider` 显示实际提供者）；同优先级重名启动即 fail-fast 抛 `RuntimeException`，绝不静默覆盖 |
+| 坏插件隔离 | Provider 构造失败、名称非法、占用保留前缀只跳过自身并记 warning；`describe()` 抛错不进入目录；bot-platform 未启用时第三方注册零副作用 |
+| 兼容旧 API | `BotAction` 41 个强类型方法永久保留；主动适配迁为内置 Provider 时旧方法内部可委托，任务代码不破；跨扩展动作互通（任务/Provider 均可调用任意已注册动作） |
+| 权限与审计 | 所有 Provider 必须经 `$actor` 走原生 API/Gate，`capabilities` 只做无参预检；调用结果与错误统一进入平台运行记录与日志，重试语义一致 |
+| 契约演进 | `Lcoy\BotPlatform\Contracts` 只增不删；描述符字段只增；`input` schema 未知类型平台放行由扩展自校验；`ActionContext` 只增可选字段 |
+
+实施节奏：**第一期已完成**契约 + 注册表 + `Extend\BotActions` + `action()` + 目录 API；**第二期已完成** tags/likes/messages/byobu 主动适配迁为 `priority = 0` 内置 Provider（22 个动作，旧方法保留且逻辑不变，`BotActionProvider` 支持一个类注册多动作）；**第三期待做**通用动作任务与面板动作目录。详见 API.md §6.4 / §6.6。
+
 ---
 
 ## 11. 运维与排查
@@ -522,7 +568,7 @@ curl -s -H "Authorization: Token <admin>" \
 | `运行卡在「pending」超过 N 分钟…` | 队列无 worker 或 worker 崩溃；检查 `php flarum queue:work` |
 | `未找到任务类型 "x"` | 提供该任务的扩展被禁用/移除 |
 | `用户 #x 不是已注册的机器人账号` / `…已被管理员禁用` | 账号被注销或停用（状态 `skipped`） |
-| `[403]` / `[404]` / `[422]` / `[429]` | BotAction 透传的 API 错误：权限 / 目标不存在 / 校验 / 限流（见 API.md §6） |
+| `[403]` / `[404]` / `[422]` / `[429]` | BotAction 透传的 API 错误：权限 / 目标不存在 / 校验 / 限流（见 API.md §5） |
 | `Job is incomplete class: ...BotDrainJob` | 常驻 worker 自动加载器过期：`php flarum queue:restart` |
 
 ### 后台 500：`Cannot assign __PHP_Incomplete_Class to ... Formatter::$renderer`
@@ -599,9 +645,11 @@ lcoy/bot-platform/
 ├── src/
 │   ├── BotPlatformServiceProvider.php
 │   ├── Bot/                       # BotAccount、BotAccountService、BotGroupService、BotRegistrar
-│   ├── Action/                    # BotAction、BotActionFailed
+│   ├── Action/                    # BotAction、BotActionFailed、BotActionRegistry、ActionInputValidator
+│   │   └── Builtin/               # 内置动作 Provider（按扩展分子目录：Tags / Likes / Messages / Byobu）
+│   ├── Contracts/                 # 扩展契约：BotActionHandler、BotActionProvider、ActionContext
 │   ├── Task/                      # 任务契约、注册表、来源解析、NoopTask
-│   ├── Extend/BotTaskTypes.php    # 任务注册扩展点
+│   ├── Extend/                    # 注册扩展点：BotTaskTypes、BotActions
 │   ├── Schedule/SchedulePlanner.php
 │   ├── Console/                   # TickCommand、TickSchedule、PruneCommand、RunTaskCommand
 │   ├── Event/                     # EventPlanner 与核心监听器

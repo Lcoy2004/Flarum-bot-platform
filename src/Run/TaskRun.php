@@ -66,12 +66,19 @@ class TaskRun extends AbstractModel
         self::STATUS_SKIPPED,
     ];
 
+    /** 终态集合（不再流转；清扫与修剪都以它为准）。 */
+    public const FINAL_STATUSES = [
+        self::STATUS_SUCCESS,
+        self::STATUS_FAILED,
+        self::STATUS_SKIPPED,
+    ];
+
     /**
      * 是否终态（不会再变化；重复投递的 Job 看到终态应直接放弃）。
      */
     public function isFinal(): bool
     {
-        return in_array($this->status, [self::STATUS_SUCCESS, self::STATUS_FAILED, self::STATUS_SKIPPED], true);
+        return in_array($this->status, self::FINAL_STATUSES, true);
     }
 
     /**

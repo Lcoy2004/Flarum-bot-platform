@@ -73,17 +73,11 @@ class AccountsController implements RequestHandlerInterface
     {
         $body = (array) $request->getParsedBody();
 
-        // filter_var 会把布尔 true 转成 1（会误伤 1 号用户），布尔值单独拒绝。
-        $rawUserId = $body['userId'] ?? null;
-        $parsedUserId = is_bool($rawUserId)
-            ? false
-            : filter_var($rawUserId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $userId = Input::positiveInt($body['userId'] ?? null);
 
-        if ($parsedUserId === false) {
+        if ($userId === null) {
             return Json::respond(['error' => '缺少有效的 userId。'], 422);
         }
-
-        $userId = (int) $parsedUserId;
 
         $existing = BotAccount::query()->where('user_id', $userId)->first();
 
@@ -92,7 +86,7 @@ class AccountsController implements RequestHandlerInterface
 
         if (array_key_exists('isEnabled', $body)) {
             // 严格解析布尔值："false" 字符串不能被 (bool) 当成 true。
-            $parsedEnabled = filter_var($body['isEnabled'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            $parsedEnabled = Input::bool($body['isEnabled']);
 
             if ($parsedEnabled === null) {
                 return Json::respond(['error' => 'isEnabled 必须是布尔值（true/false）。'], 422);
@@ -133,38 +127,37 @@ class AccountsController implements RequestHandlerInterface
 
         // priority 可省略：新建默认 50，更新保持原值。
         if (array_key_exists('priority', $body) && $body['priority'] !== null) {
-            $valid = is_bool($body['priority'])
-                ? false
-                : filter_var(
-                    $body['priority'],
-                    FILTER_VALIDATE_INT,
-                    ['options' => ['min_range' => BotAccount::WEIGHT_MIN, 'max_range' => BotAccount::WEIGHT_MAX]],
-                );
+            $priority = Input::intInRange($body['priority'], BotAccount::WEIGHT_MIN, BotAccount::WEIGHT_MAX);
 
-            if ($valid === false) {
+            if ($priority === null) {
                 return Json::respond(['error' => sprintf('priority 必须是 %d..%d 的整数（越大越先执行）。', BotAccount::WEIGHT_MIN, BotAccount::WEIGHT_MAX)], 422);
             }
-
-            $priority = (int) $valid;
         }
 
         // 先完成全部入参校验再注册：避免后续校验失败时已留下半成品账号。
-        // 新注册走 BotRegistrar：拒绝管理员账号、自动入组——与面板同一防线。
+        // 新注册走 BotRegistrar：拒绝管理员账号、自动入组——与面板同一防线；
+        // 初始字段直接随注册写入，不再「先注册再更新」二次写库。
         if ($existing === null) {
-            [, $error] = $this->registrar->register($userId);
+            [$account, $error] = $this->registrar->register(
+                $userId,
+                $isEnabled,
+                is_string($persona) ? $persona : null,
+                $taskConfig,
+                $priority,
+            );
 
-            if ($error !== null) {
+            if ($account === null) {
                 return Json::respond(['error' => $error], 422);
             }
+        } else {
+            $account = $this->bots->upsert(
+                $userId,
+                $isEnabled,
+                is_string($persona) ? $persona : null,
+                $taskConfig,
+                $priority,
+            );
         }
-
-        $account = $this->bots->upsert(
-            $userId,
-            $isEnabled,
-            is_string($persona) ? $persona : null,
-            $taskConfig,
-            $priority,
-        );
 
         return Json::respond([
             'id' => (int) $account->id,

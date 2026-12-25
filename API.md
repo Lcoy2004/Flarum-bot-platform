@@ -105,7 +105,7 @@ execute($context, $actor) —— 内部用 BotAction 走原生 JSON:API
 
 | 方法 | 说明 |
 |---|---|
-| `* getKey(): string` | 全局唯一 key（字母数字与连字符）。进入 dedupe、运行记录与面板；启用后不要改 |
+| `* getKey(): string` | 全局唯一 key（字母数字与连字符，1..100 字符；超长/空 key 会被注册表跳过并记日志）。进入 dedupe、运行记录与面板；启用后不要改 |
 | `* getLabel(): string` | 显示名（面板 / API） |
 | `* getRequiredCapabilities(): array` | 执行前需机器人具备的 Flarum ability 列表（传 `User::can` 的第一参数）。任一拒绝即 `failed`（不重试） |
 | `* getSchedule(): ?string` | cron 表达式；纯事件任务返回 `null`。粒度不得粗于 tick 频率 |
@@ -145,6 +145,7 @@ execute($context, $actor) —— 内部用 BotAction 走原生 JSON:API
 
 cron 去重键格式：`task_key|bot_user_id|occurrence`（同一分钟实例唯一）。
 手动触发去重键带时间戳与随机后缀，重复点击会各生成一次运行（便于调试）。
+去重键超过 190 字符时平台自动归一为 `sha256:<hex>`（确定性，同一原始键仍等价去重），避免超过 `dedupe_key` 列宽写入失败。
 
 ### 2.4 配置 schema（声明即渲染）
 
@@ -190,7 +191,9 @@ public function getConfigSchema(): array
 - **错误**：任何失败抛 `BotActionFailed`，消息直接可读（含 `[状态码]`），可直接进入运行记录 `error` 列；**不存在静默失败**。
 - **可选依赖**：标签（`flarum/tags`）、锁（`flarum/lock`）、置顶（`flarum/sticky`）、点赞（`flarum/likes`）、私信（`flarum/messages`）、私密讨论（`fof/byobu`）未启用时，对应方法以 4xx 失败并给出可读原因。
 
-### 3.2 方法索引（41 个）
+### 3.2 方法索引（41 个强类型方法）
+
+> 另有 `action()` 用于调用扩展注册的命名动作（§3.10 / §6）。
 
 | 类别 | 方法（签名省略 `User $actor` 首参） | 依赖 |
 |---|---|---|
@@ -379,6 +382,27 @@ $this->actions->request($actor, 'POST', '/acme-items', [
 
 > 私密讨论（byobu）与私信（messages）已封装为专用方法（§3.6 / §3.7），不要自己拼 `/dialogs` 新建载荷——那套载荷并不存在；Byōbu 收件人关系名是 `recipientUsers` / `recipientGroups`；`flarum/messages` 新建会话走 `POST /dialog-messages`（已在 `sendDirectMessage` / `startDialog` 中封装）。
 
+### 3.10 扩展动作：`action`
+
+```php
+action(User $actor, string $name, array $input = [], ?ActionContext $context = null): mixed
+```
+
+调用任意已注册的扩展动作（平台内置 Provider 或第三方扩展通过 `Extend\BotActions` 注册的 `BotActionHandler`）。输入按动作的 `input` schema 校验并填充默认值，权限与错误归一规则见 §6；内置 tags / likes / messages / byobu 动作清单见 §6.6。
+
+```php
+$post = $this->actions->action(
+    $actor,
+    'blog:post.create',
+    ['title' => '周报', 'content' => '本周进展……'],
+    ActionContext::fromTaskContext($actor, $context),
+);
+```
+
+- 任务内推荐传 `ActionContext::fromTaskContext($actor, $context)`，把 `botUserId` / `taskKey` / `runId` / `trigger` 带给动作提供者；
+- 手动调用可省略 `$context`，平台自动以 `forActor($actor)` 兜底；
+- 未知动作、输入校验失败、执行异常统一抛 `BotActionFailed`（消息含动作名）；缺少动作声明的能力抛 `CapabilityDenied`（终态失败，不重试）。
+
 ---
 
 ## 4. 授权与能力校验
@@ -475,7 +499,193 @@ try {
 
 ---
 
-## 6. 扩展自有事件接入
+## 6. 扩展动作接入（Action Provider）
+
+除了使用 `BotAction` 的 41 个强类型方法，任何扩展都可以实现 `BotActionHandler`，把自己的能力注册成机器人可调用的**命名动作**，由平台统一发现、输入校验、能力预检、错误归一与目录展示，无需修改平台核心。
+
+### 6.1 契约
+
+命名空间 `Lcoy\BotPlatform\Contracts`：
+
+```php
+interface BotActionHandler
+{
+    public function name(): string;
+
+    /** @return array<string, mixed> */
+    public function describe(): array;
+
+    public function handle(User $actor, array $input, ActionContext $context): mixed;
+}
+```
+
+- `name()`：全局唯一动作名，1..100 字符，建议 `扩展id:资源.动作`（如 `blog:post.create`）。`core:`、`lcoy:`、`bot-platform:` 为平台保留前缀，仅内置 Provider 可注册。
+- `describe()`：返回描述符 `label`（必填展示名）、`description`、`group`、`capabilities`（无参能力名列表）、`input`（输入 schema）。
+- `handle()`：必须以传入的 `$actor` 身份执行（推荐注入 `BotAction` 走 JSON:API / 原生 Gate，不要绕过权限直接写库）；返回 JSON 可序列化数据（数组 / 标量 / null）。
+- `ActionContext`：只读运行上下文，字段 `botUserId`、`taskKey`、`runId`、`trigger`。任务内用 `ActionContext::fromTaskContext($actor, $context)` 构造；手动调用可省略，由注册表用 `ActionContext::forActor($actor)` 兜底。
+- `BotActionProvider`（可选）：多动作提供者契约，只需实现 `handlers(): array` 返回若干 `BotActionHandler`，适合一个扩展或一个领域集中注册多个动作；注册表会展开并逐个校验名称/冲突/优先级。单动作类与多动作 Provider 可混用。
+
+`input` schema 支持的类型与约束与任务配置表单一致：`string` / `text` / `integer` / `number` / `boolean` / `select` / `array`，约束 `required` / `default` / `enum` / `min` / `max`。未知类型平台不拦截，留给扩展自行校验（保证契约向前兼容）。`integer` / `number` 接受整数/数值字符串并转换，`enum` 使用严格比较。
+
+### 6.2 最小示例与注册
+
+```php
+namespace Acme\Blog\Actions;
+
+use Flarum\User\User;
+use Lcoy\BotPlatform\Action\BotAction;
+use Lcoy\BotPlatform\Contracts\ActionContext;
+use Lcoy\BotPlatform\Contracts\BotActionHandler;
+
+final class CreatePostAction implements BotActionHandler
+{
+    public function __construct(private readonly BotAction $actions)
+    {
+    }
+
+    public function name(): string
+    {
+        return 'blog:post.create';
+    }
+
+    public function describe(): array
+    {
+        return [
+            'label' => '创建博客文章',
+            'description' => '以机器人身份在博客扩展中创建文章。',
+            'group' => 'blog',
+            'capabilities' => ['blog.createPost'],
+            'input' => [
+                'title' => ['type' => 'string', 'required' => true],
+                'content' => ['type' => 'text', 'required' => true],
+                'status' => ['type' => 'select', 'enum' => ['draft', 'published'], 'default' => 'draft'],
+            ],
+        ];
+    }
+
+    public function handle(User $actor, array $input, ActionContext $context): mixed
+    {
+        return $this->actions->request($actor, 'POST', '/blog-posts', [
+            'data' => [
+                'type' => 'blog-posts',
+                'attributes' => [
+                    'title' => $input['title'],
+                    'content' => $input['content'],
+                    'status' => $input['status'],
+                ],
+            ],
+        ]);
+    }
+}
+```
+
+在你的扩展 `extend.php` 注册：
+
+```php
+use Flarum\Extend;
+use Lcoy\BotPlatform\Extend\BotActions;
+
+return [
+    (new BotActions())->add(\Acme\Blog\Actions\CreatePostAction::class),
+];
+```
+
+- 注册走容器绑定 `lcoy.bot-platform.action-handlers`（`Container::extend()` 追加），与扩展加载顺序无关；
+- bot-platform 未启用时该绑定无人读取，不产生任何副作用；
+- Provider 实例由容器惰性解析，可正常构造函数注入 `BotAction`、仓储、设置等依赖；
+- `BotActions::add($class, int $priority = 100)` 的 `$class` 可以是 `BotActionHandler` 或 `BotActionProvider` 实现类，第二个参数为优先级（默认 100）。
+
+### 6.3 调用与错误语义
+
+任务内可继续用 `BotAction::action()`（§3.10），也可直接注入 `BotActionRegistry` 调用 `call($actor, $name, $input, $context)`：
+
+- **输入校验**：按 `input` schema 校验并填充 `default`，多处错误聚合为一条可读消息；缺失必填、类型不符、`enum` 不匹配、超出 `min`/`max` 都抛 `BotActionFailed`（消息含动作名）。
+- **能力预检**：`describe()['capabilities']` 里的无参能力在调用前经 `$actor->can($ability)` 预检，拒绝抛 `CapabilityDenied`（终态失败、不重试，原因写入运行记录）；需要资源参数的权限请在 `handle()` 内用 `$actor->can($ability, $resource)` 走原生 Gate。
+- **异常归一**：未知动作抛 `BotActionFailed`；handler 抛出的 `BotActionFailed` / `CapabilityDenied` 原样透传；其他异常包装为 `BotActionFailed`（含动作名与原因，保留 previous）。重试语义与 §5.2 一致（`CapabilityDenied` 终态，其余失败按任务重试）。
+- **审计**：调用发生在任务运行内时，错误与结果仍归属该 `task_key` 的运行记录；`ActionContext` 把 `botUserId` / `taskKey` / `runId` / `trigger` 传给 Provider，便于其日志关联。
+
+### 6.4 主动适配（内置 Provider）与第三方适配的协调方案
+
+主动适配与第三方适配不是两套机制：**内置 Provider 与第三方扩展使用同一契约、同一注册表、同一权限与审计链路**，内置没有任何绕过注册表的特权旁路。
+
+| 规则 | 说明 |
+|---|---|
+| 命名空间归属 | 动作名以能力归属方为前缀：核心 Flarum 原语与平台原语使用保留前缀 `core:` / `lcoy:` / `bot-platform:`（仅内置 Provider 可注册）；针对上游扩展的适配使用上游前缀（如 `tags:`、`likes:`、`messages:`、`byobu:`）；第三方扩展自己的动作使用自身扩展 ID 前缀（如 `blog:`、`acme-shop:`），避免抢占他人前缀 |
+| 内置适配定位 | 平台主动适配（tags / likes / messages / byobu，共 22 个动作，见 §6.6）已以 `priority = 0` 的内置 Provider 注册，作为**基线实现**；旧 `BotAction` 强类型方法保留不删且实现不变，任务代码不破 |
+| 第三方默认优先级 | `BotActions::add()` 默认 `priority = 100`，高于内置基线：第三方/上游扩展注册同名动作即可**显式覆盖**内置适配（记 warning 日志，动作目录 `provider` 显示实际提供者），无需站长改平台代码 |
+| 冲突策略 | 相同优先级重名直接 fail-fast 抛 `RuntimeException`，启动即暴露并列出两个提供者类；不静默覆盖。不同优先级按高者生效并记日志（覆盖内置记 warning，低优先级被忽略记 info） |
+| 保留前缀保护 | 非内置 Provider 注册 `core:` / `lcoy:` / `bot-platform:` 前缀动作会被跳过并记 warning，避免第三方意外占用未来核心动作名 |
+| 坏 Provider 隔离 | Provider 构造失败、动作名空/超长、非法保留前缀只跳过该 Provider 并记 warning；`describe()` 抛错的动作不进入目录，不影响其他 Provider；未启用扩展的类不会出现在绑定中 |
+| 跨扩展互通 | 任何任务或 Provider 都可调用任一已注册动作（`BotAction::action()` 或 `BotActionRegistry::call()`）；内置动作可被第三方任务复用，第三方动作也可被平台任务与面板编排复用 |
+| 权限与审计统一 | Provider 必须经 `$actor` 走原生 API / Gate；`capabilities` 仅做无参预检与目录展示；动作调用始终落在平台运行记录与日志内，错误/重试语义与强类型方法一致 |
+| 兼容与演进 | `Lcoy\BotPlatform\Contracts` 稳定：接口方法不增不减，描述符字段只增不删；`ActionContext` 只增可选字段；`input` schema 未知类型平台放行、由扩展自校验；目录 API 字段只增不删 |
+
+落地路线：
+
+1. **第一期（已完成）**：契约 + 注册表 + `Extend\BotActions` + `BotAction::action()` + 目录 API；现有强类型方法保持不变，第三方可立即接入；
+2. **第二期（已完成）**：tags / likes / messages / byobu 主动适配已迁为 `priority = 0` 的内置 Provider（`BotActionProvider` 多动作注册），旧方法保留兼容；
+3. **第三期（待做）**：可选通用动作任务（按动作名 + 参数编排），后台面板直接展示内置与第三方动作目录及来源扩展。
+
+### 6.5 动作目录
+
+管理员可随时查看已加载动作（名称、描述、输入 schema、能力、提供者类、来源扩展），排查冲突或确认扩展接入成功：
+
+```bash
+curl -s -H "Authorization: Token <admin token>" \
+  "https://your-forum/api/bot-platform/actions" | jq '.rows[] | {name, label, group, provider, source}'
+```
+
+字段说明见 §8.3。
+
+### 6.6 内置动作一览（第二期）
+
+以下动作由平台内置 Provider 以 `priority = 0` 自动注册（依赖对应扩展启用；调用仍走原生 API，扩展未启用时以 4xx / `BotActionFailed` 失败）。第三方/上游扩展可注册同名动作并使用更高优先级覆盖。
+
+**tags（依赖 `flarum/tags`，8 个）**
+
+| 动作名 | 参数（`?` 可省略，含默认值） | 对应 BotAction |
+|---|---|---|
+| `tags:discussion.set` | `discussionId`、`tagIds[]` | `tagDiscussion()` |
+| `tags:discussion.add` | `discussionId`、`tagIds[]` | `addTags()` |
+| `tags:discussion.remove` | `discussionId`、`tagIds[]` | `removeTags()` |
+| `tags:discussion.list` | `discussionId` | `discussionTags()` |
+| `tags:list` | `queryParams?[]` | `listTags()` |
+| `tags:search` | `query`、`limit?`（默认 20，1–50） | `searchTags()` |
+| `tags:find` | `tag`（ID 或 slug） | `findTag()` |
+| `tags:discussion.byTag` | `tagSlug`、`queryParams?[]` | `discussionsByTag()` |
+
+**likes（依赖 `flarum/likes`，1 个）**
+
+| 动作名 | 参数 | 对应 BotAction |
+|---|---|---|
+| `likes:post.like` | `postId`、`liked?`（默认 true） | `likePost()` |
+
+**messages（依赖 `flarum/messages`，7 个）**
+
+| 动作名 | 参数 | 对应 BotAction |
+|---|---|---|
+| `messages:direct.send` | `userId`、`content` | `sendDirectMessage()` |
+| `messages:dialog.start` | `userIds[]`、`content`、`groupIds?[]` | `startDialog()` |
+| `messages:dialog.send` | `dialogId`、`content` | `sendDialogMessage()` |
+| `messages:dialog.list` | `queryParams?[]` | `listDialogs()` |
+| `messages:dialog.find` | `dialogId`、`include?[]` | `findDialog()` |
+| `messages:dialog.messages` | `dialogId`、`queryParams?[]` | `dialogMessages()` |
+| `messages:dialog.markRead` | `dialogId` | `markDialogRead()` |
+
+**byobu（依赖 `fof/byobu`，6 个）**
+
+| 动作名 | 参数 | 对应 BotAction |
+|---|---|---|
+| `byobu:discussion.start` | `title`、`content`、`userIds?[]`、`groupIds?[]` | `startPrivateDiscussion()` |
+| `byobu:discussion.list` | `queryParams?[]` | `privateDiscussions()` |
+| `byobu:discussion.recipients` | `discussionId` | `discussionRecipients()` |
+| `byobu:recipients.add` | `discussionId`、`userIds?[]`、`groupIds?[]` | `addPrivateRecipients()` |
+| `byobu:recipients.remove` | `discussionId`、`userIds?[]`、`groupIds?[]` | `removePrivateRecipients()` |
+| `byobu:discussion.makePublic` | `discussionId`、`tagIds?[]` | `makeDiscussionPublic()` |
+
+---
+
+## 7. 扩展自有事件接入
 
 平台内置监听器只订阅两个核心事件：
 
@@ -522,7 +732,7 @@ public function buildContext(object $event): array
 
 ---
 
-## 7. 管理 API
+## 8. 管理 API
 
 所有端点均要求**管理员**（控制器内 `assertAdmin`）。示例使用管理员 token：
 
@@ -532,7 +742,7 @@ public function buildContext(object $event): array
 
 > 后台编排面板的片段与写操作走 `/admin/bot-platform/*`（管理员会话 + CSRF），不属于公共 API；集成请使用下表端点。
 
-### 7.1 机器人账号
+### 8.1 机器人账号
 
 | 方法与路径 | 说明 |
 |---|---|
@@ -566,7 +776,7 @@ curl -X POST https://your-forum/api/bot-platform/accounts \
   }'
 ```
 
-### 7.2 任务类型清单
+### 8.2 任务类型清单
 
 `GET /api/bot-platform/tasks` → `{rows: [...], total}`，每项：
 
@@ -585,7 +795,28 @@ curl -X POST https://your-forum/api/bot-platform/accounts \
 
 `source.id` 为 Flarum 扩展 ID（解析失败为 `null`），`source.title` 为扩展标题（解析失败回退短类名）。
 
-### 7.3 运行记录
+### 8.3 动作目录
+
+`GET /api/bot-platform/actions` → `{rows: [...], total}`，每项：
+
+```json
+{
+  "name": "blog:post.create",
+  "label": "创建博客文章",
+  "description": "以机器人身份在博客扩展中创建文章。",
+  "group": "blog",
+  "capabilities": ["blog.createPost"],
+  "input": { "title": { "type": "string", "required": true } },
+  "provider": "Acme\\Blog\\Actions\\CreatePostAction",
+  "source": { "id": "acme-blog", "title": "Acme Blog" }
+}
+```
+
+- `provider` 为实际生效的提供者类（发生优先级覆盖时为高优先级者）；
+- `source.id` 为 Flarum 扩展 ID（解析失败为 `null`），`source.title` 为扩展标题（失败回退短类名）；
+- 构造失败、名称非法、占用平台保留前缀的 Provider 不会出现；`describe()` 抛错的动作不进入目录。
+
+### 8.4 运行记录
 
 `GET /api/bot-platform/runs`
 
@@ -619,7 +850,7 @@ curl -X POST https://your-forum/api/bot-platform/accounts \
 }
 ```
 
-### 7.4 统计快照
+### 8.5 统计快照
 
 `GET /api/bot-platform/stats`：
 
@@ -638,7 +869,7 @@ curl -X POST https://your-forum/api/bot-platform/accounts \
 
 `last24h` / `last7d` 按运行记录创建时间滚动窗口；`retained` 为保留期内全量。`successRate7d` 只计 `success + failed`（`skipped` 与进行中不计），无已结束运行时为 `null`。
 
-### 7.5 手动触发
+### 8.6 手动触发
 
 `POST /api/bot-platform/run`，请求体：
 
@@ -657,7 +888,7 @@ curl -X POST https://your-forum/api/bot-platform/accounts \
 
 失败场景：未知任务 / 脏 `userId` / 无目标机器人 / 全部目标被校验或去重拒绝 422 `{ok:false, error}`（全拒时额外带 `queued: []` 与 `skipped`，便于面板直接显示原因）；入队异常 500。`skipped` 项形如 `{userId, reason}`（如去重冲突或 `validateContext` 拒绝原因）。
 
-### 7.6 平台设置
+### 8.7 平台设置
 
 `POST /api/bot-platform/settings` —— 只接受白名单键（其余忽略），返回全部平台设置当前值 `{settings: {...}}`；校验失败 422 `{error, keys}`。所有数值/布尔键严格校验（`"3abc"`、`"3.5"`、`"maybe"` 之类直接 422，不会被 `(int)`/`(bool)` 静默转换）。
 
@@ -679,7 +910,7 @@ curl -X POST https://your-forum/api/bot-platform/settings \
 
 ---
 
-## 8. 调试与验证
+## 9. 调试与验证
 
 - **面板**：后台 → 机器人 → Bot Platform 设置页 →「机器人编排」标签，机器人卡片对应任务的「运行」按钮可手动触发；
 - **命令行（论坛根目录）**：

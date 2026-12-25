@@ -53,7 +53,9 @@ class RunManager
             $run->task_key = $taskKey;
             $run->bot_user_id = $botUserId;
             $run->status = TaskRun::STATUS_PENDING;
-            $run->dedupe_key = $dedupeKey;
+            // 超长键哈希归一：dedupe_key 列限 190 字符，避免严格模式下写入失败；
+            // 哈希是确定性的，同一原始键仍得到同一个 dedupe_key。
+            $run->dedupe_key = self::normalizeDedupeKey($dedupeKey);
             $run->claimed_at = $now;
             $run->payload = $payload;
             $run->context = $context;
@@ -136,45 +138,74 @@ class RunManager
         return $affected > 0;
     }
 
-    public function markSuccess(TaskRun $run): void
+    public function markSuccess(TaskRun $run): bool
     {
-        $run->status = TaskRun::STATUS_SUCCESS;
-        $run->error = null;
-        $run->finished_at = Carbon::now();
-        $run->save();
+        return $this->transition($run, [
+            'status' => TaskRun::STATUS_SUCCESS,
+            'error' => null,
+            'finished_at' => Carbon::now(),
+        ]);
     }
 
     /**
      * 终态失败（可读原因写进 error，管理员可直接诊断）。
      */
-    public function markFailed(TaskRun $run, string $reason): void
+    public function markFailed(TaskRun $run, string $reason): bool
     {
-        $run->status = TaskRun::STATUS_FAILED;
-        $run->error = $this->truncate($reason);
-        $run->finished_at = Carbon::now();
-        $run->save();
+        return $this->transition($run, [
+            'status' => TaskRun::STATUS_FAILED,
+            'error' => $this->truncate($reason),
+            'finished_at' => Carbon::now(),
+        ]);
     }
 
     /**
      * 终态跳过（如机器人被禁用），非失败、不触发告警。
      */
-    public function markSkipped(TaskRun $run, string $reason): void
+    public function markSkipped(TaskRun $run, string $reason): bool
     {
-        $run->status = TaskRun::STATUS_SKIPPED;
-        $run->error = $this->truncate($reason);
-        $run->finished_at = Carbon::now();
-        $run->save();
+        return $this->transition($run, [
+            'status' => TaskRun::STATUS_SKIPPED,
+            'error' => $this->truncate($reason),
+            'finished_at' => Carbon::now(),
+        ]);
     }
 
     /**
      * 一次尝试失败：记录原因并回到 pending，等待下一波 Drain（或队列）
      * 重试；attempts 保留用于重试上限判定。终局失败走 markFailed()。
      */
-    public function markAttemptFailed(TaskRun $run, string $reason): void
+    public function markAttemptFailed(TaskRun $run, string $reason): bool
     {
-        $run->status = TaskRun::STATUS_PENDING;
-        $run->error = $this->truncate($reason);
-        $run->save();
+        return $this->transition($run, [
+            'status' => TaskRun::STATUS_PENDING,
+            'error' => $this->truncate($reason),
+        ]);
+    }
+
+    /**
+     * 原子状态流转：只更新尚未终态的行（条件 UPDATE），防止迟到的子进程
+     * 结果覆盖已被清扫/其他路径写入的终态。返回是否真的写入。
+     *
+     * @param array<string, mixed> $attributes
+     */
+    private function transition(TaskRun $run, array $attributes): bool
+    {
+        $now = Carbon::now();
+        $attributes['updated_at'] = $now;
+
+        $affected = TaskRun::query()
+            ->whereKey($run->getKey())
+            ->whereNotIn('status', TaskRun::FINAL_STATUSES)
+            ->update($attributes);
+
+        if ($affected === 0) {
+            return false;
+        }
+
+        $run->forceFill($attributes)->syncOriginal();
+
+        return true;
     }
 
     /**
@@ -216,16 +247,51 @@ class RunManager
     /**
      * 修剪过期的终态运行记录（管理端保留策略）。
      *
+     * 分批按 id 删除，避免积压大量历史记录时单条 DELETE 长时间持锁；
+     * 每批都是可独立提交的小事务（兼容 SQLite 测试库，不依赖 DELETE LIMIT）。
+     *
      * @return int 删除行数
      */
-    public function pruneFinished(int $days, ?Carbon $now = null): int
+    public function pruneFinished(int $days, ?Carbon $now = null, int $chunkSize = 1000): int
     {
         $now ??= Carbon::now();
+        $cutoff = $now->copy()->subDays($days);
+        $chunkSize = max(1, $chunkSize);
+        $total = 0;
 
-        return TaskRun::query()
-            ->whereIn('status', [TaskRun::STATUS_SUCCESS, TaskRun::STATUS_FAILED, TaskRun::STATUS_SKIPPED])
-            ->where(TaskRun::TABLE.'.updated_at', '<', $now->copy()->subDays($days))
-            ->delete();
+        while (true) {
+            $ids = TaskRun::query()
+                ->whereIn('status', TaskRun::FINAL_STATUSES)
+                ->where(TaskRun::TABLE.'.updated_at', '<', $cutoff)
+                ->orderBy(TaskRun::TABLE.'.id')
+                ->limit($chunkSize)
+                ->pluck('id')
+                ->all();
+
+            if ($ids === []) {
+                return $total;
+            }
+
+            $total += TaskRun::query()->whereIn(TaskRun::TABLE.'.id', $ids)->delete();
+
+            if (count($ids) < $chunkSize) {
+                return $total;
+            }
+        }
+    }
+
+    /**
+     * @param string $dedupeKey 原始去重键（可能超过列宽）
+     * @return string 可直接写入 dedupe_key 列的键（≤190 字符，确定性）
+     */
+    private static function normalizeDedupeKey(string $dedupeKey): string
+    {
+        // 190 是 utf8mb4 下仍能安全放进唯一索引的字符数（与迁移一致）。
+        if (mb_strlen($dedupeKey) <= 190) {
+            return $dedupeKey;
+        }
+
+        return 'sha256:'.hash('sha256', $dedupeKey);
     }
 
     private function truncate(string $reason): string

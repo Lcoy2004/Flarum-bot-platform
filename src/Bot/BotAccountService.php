@@ -15,6 +15,7 @@ namespace Lcoy\BotPlatform\Bot;
 
 use Flarum\User\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
 
 /**
@@ -61,7 +62,7 @@ class BotAccountService
     }
 
     /**
-     * 全部启用中的机器人账号（附带 username，供日志与管理界面使用）。
+     * 全部启用中的机器人账号（调度与事件分发用；按请求缓存一次查询）。
      *
      * @return Collection<array-key, BotAccount>
      */
@@ -83,7 +84,7 @@ class BotAccountService
     }
 
     /**
-     * 管理界面用的账号清单（附带 users.username / users.email）。
+     * 管理界面用的账号清单（附带 users.username）。
      *
      * 按权重降序、创建序排列——管理 API 与编排面板共用同一查询口径，
      * 避免两处各写一遍 join/排序列造成漂移。
@@ -99,7 +100,6 @@ class BotAccountService
             ->get([
                 BotAccount::TABLE.'.*',
                 'users.username',
-                'users.email as user_email',
             ]);
     }
 
@@ -154,21 +154,25 @@ class BotAccountService
         $account = BotAccount::query()->where('user_id', $userId)->first()
             ?? new BotAccount();
 
-        $account->user_id = $userId;
-        $account->is_enabled = $enabled;
-        $account->persona = $persona;
-        // 空任务集统一存 null：避免 JSON 列写成 []（数组语义）而不是 {}（对象语义）。
-        $account->task_config = $taskConfig === [] ? null : $taskConfig;
+        $this->applyAttributes($account, $userId, $enabled, $persona, $taskConfig, $priority);
 
-        if ($priority !== null) {
-            $account->priority = BotAccount::normalizeWeight($priority);
-        } elseif ($account->priority === null) {
-            $account->priority = BotAccount::WEIGHT_DEFAULT;
+        try {
+            $saved = $this->saveIfDirty($account);
+        } catch (UniqueConstraintViolationException $e) {
+            // 并发首次注册：另一请求先插入了同一 user_id，改为更新那一行。
+            $account = BotAccount::query()->where('user_id', $userId)->first();
+
+            if ($account === null) {
+                throw $e;
+            }
+
+            $this->applyAttributes($account, $userId, $enabled, $persona, $taskConfig, $priority);
+            $saved = $this->saveIfDirty($account);
         }
 
-        $account->save();
-
-        $this->flush();
+        if ($saved) {
+            $this->flush();
+        }
 
         return $account;
     }
@@ -178,18 +182,29 @@ class BotAccountService
      */
     public function setPriority(int $userId, int $priority): ?BotAccount
     {
-        $account = BotAccount::query()->where('user_id', $userId)->first();
+        return $this->mutate($userId, static function (BotAccount $account) use ($priority): void {
+            $account->priority = BotAccount::normalizeWeight($priority);
+        });
+    }
 
-        if ($account === null) {
-            return null;
-        }
+    /**
+     * 单独修改启停状态（面板/API 局部更新，不碰其他字段）。
+     */
+    public function setEnabled(int $userId, bool $enabled): ?BotAccount
+    {
+        return $this->mutate($userId, static function (BotAccount $account) use ($enabled): void {
+            $account->is_enabled = $enabled;
+        });
+    }
 
-        $account->priority = BotAccount::normalizeWeight($priority);
-        $account->save();
-
-        $this->flush();
-
-        return $account;
+    /**
+     * 单独修改人格文本（面板/API 局部更新，不碰其他字段）。
+     */
+    public function setPersona(int $userId, ?string $persona): ?BotAccount
+    {
+        return $this->mutate($userId, static function (BotAccount $account) use ($persona): void {
+            $account->persona = $persona;
+        });
     }
 
     /**
@@ -202,12 +217,6 @@ class BotAccountService
      */
     public function saveAssignments(int $userId, array $tasks): ?BotAccount
     {
-        $account = BotAccount::query()->where('user_id', $userId)->first();
-
-        if ($account === null) {
-            return null;
-        }
-
         $config = [];
 
         foreach ($tasks as $task) {
@@ -224,12 +233,69 @@ class BotAccountService
             $config[$key] = $value;
         }
 
-        // 空对象序列化为 [] 会丢失「对象」语义，统一存 null 表示「未启用任何任务」。
-        $account->task_config = $config === [] ? null : $config;
-        $account->save();
+        return $this->mutate($userId, static function (BotAccount $account) use ($config): void {
+            // 空对象序列化为 [] 会丢失「对象」语义，统一存 null 表示「未启用任何任务」。
+            $account->task_config = $config === [] ? null : $config;
+        });
+    }
 
-        $this->flush();
+    /**
+     * 逐属性赋值（不用 mass assignment：Flarum 模型默认 $guarded）。
+     */
+    private function applyAttributes(
+        BotAccount $account,
+        int $userId,
+        bool $enabled,
+        ?string $persona,
+        ?array $taskConfig,
+        ?int $priority,
+    ): void {
+        $account->user_id = $userId;
+        $account->is_enabled = $enabled;
+        $account->persona = $persona;
+        // 空任务集统一存 null：避免 JSON 列写成 []（数组语义）而不是 {}（对象语义）。
+        $account->task_config = $taskConfig === [] ? null : $taskConfig;
+
+        if ($priority !== null) {
+            $account->priority = BotAccount::normalizeWeight($priority);
+        } elseif ($account->priority === null) {
+            $account->priority = BotAccount::WEIGHT_DEFAULT;
+        }
+    }
+
+    /**
+     * 局部更新：找到账号后仅执行 $apply 再保存，未变化不写库。
+     *
+     * @param callable(BotAccount): void $apply
+     */
+    private function mutate(int $userId, callable $apply): ?BotAccount
+    {
+        $account = BotAccount::query()->where('user_id', $userId)->first();
+
+        if ($account === null) {
+            return null;
+        }
+
+        $apply($account);
+
+        if ($this->saveIfDirty($account)) {
+            $this->flush();
+        }
 
         return $account;
+    }
+
+    /**
+     * 只在属性确实变化时落 UPDATE：重复保存相同编排/权重不产生无谓写库。
+     */
+    private function saveIfDirty(BotAccount $account): bool
+    {
+        if ($account->exists && ! $account->isDirty()) {
+            return false;
+        }
+
+        $account->save();
+
+        return true;
     }
 }

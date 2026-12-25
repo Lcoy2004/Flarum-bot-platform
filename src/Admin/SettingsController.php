@@ -74,7 +74,7 @@ class SettingsController implements RequestHandlerInterface
         foreach ($updates as $key => $value) {
             if (in_array($key, self::BOOLEAN_KEYS, true)) {
                 // 已通过 validate()：严格解析，避免 "false" 被 (bool) 当成 true。
-                $this->settings->set($key, (bool) filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE));
+                $this->settings->set($key, (bool) Input::bool($value));
 
                 continue;
             }
@@ -86,7 +86,7 @@ class SettingsController implements RequestHandlerInterface
             }
 
             // 已通过 validate() 的正整数键。
-            $this->settings->set($key, (int) filter_var($value, FILTER_VALIDATE_INT));
+            $this->settings->set($key, (int) Input::positiveInt($value));
         }
 
         // 回显全部平台设置的当前值，方便调用方核对。
@@ -117,9 +117,7 @@ class SettingsController implements RequestHandlerInterface
         }
 
         foreach (self::BOOLEAN_KEYS as $key) {
-            if (array_key_exists($key, $updates)
-                && filter_var($updates[$key], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === null
-            ) {
+            if (array_key_exists($key, $updates) && Input::bool($updates[$key]) === null) {
                 $errors[$key] = '必须是布尔值（true/false）。';
             }
         }
@@ -129,11 +127,9 @@ class SettingsController implements RequestHandlerInterface
                 continue;
             }
 
-            // 严格整数校验："3abc"、"3.5" 之类不能被 (int) 静默截断后接受；
-            // filter_var 会把布尔 true 转成 1，布尔值单独拒绝。
-            if (is_bool($updates[$key])
-                || filter_var($updates[$key], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false
-            ) {
+            // 严格整数校验："3abc"、"3.5" 之类不能被 (int) 静默截断后接受，
+            // 布尔值（filter_var 会把 true 当成 1）同样拒绝。
+            if (Input::positiveInt($updates[$key]) === null) {
                 $errors[$key] = '必须是不小于 1 的整数。';
             }
         }
@@ -155,15 +151,7 @@ class SettingsController implements RequestHandlerInterface
                 continue;
             }
 
-            $valid = is_bool($updates[$key])
-                ? false
-                : filter_var(
-                    $updates[$key],
-                    FILTER_VALIDATE_INT,
-                    ['options' => ['min_range' => $min, 'max_range' => $max]],
-                );
-
-            if ($valid === false) {
+            if (Input::intInRange($updates[$key], $min, $max) === null) {
                 $errors[$key] = sprintf('必须是 %d..%d 的整数。', $min, $max);
             }
         }

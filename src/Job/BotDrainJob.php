@@ -79,18 +79,37 @@ class BotDrainJob extends AbstractJob
 
     public int $timeout = 1800;
 
+    /**
+     * 读取整数设置并收敛到 [min, max]（执行与面板回显共用同一口径）。
+     */
+    public static function clampSetting(
+        SettingsRepositoryInterface $settings,
+        string $key,
+        int $default,
+        int $min,
+        int $max,
+    ): int {
+        return max($min, min($max, (int) $settings->get($key, $default)));
+    }
+
     public function handle(Container $container): void
     {
         $this->forgetStaleCaches($container);
 
         $settings = $container->make(SettingsRepositoryInterface::class);
-        $batchSize = max(
+        $batchSize = self::clampSetting(
+            $settings,
+            self::BATCH_SIZE_KEY,
+            self::BATCH_SIZE_DEFAULT,
             self::BATCH_SIZE_MIN,
-            min(self::BATCH_SIZE_MAX, (int) $settings->get(self::BATCH_SIZE_KEY, self::BATCH_SIZE_DEFAULT)),
+            self::BATCH_SIZE_MAX,
         );
-        $concurrency = max(
+        $concurrency = self::clampSetting(
+            $settings,
+            self::CONCURRENCY_KEY,
+            self::CONCURRENCY_DEFAULT,
             self::CONCURRENCY_MIN,
-            min(self::CONCURRENCY_MAX, (int) $settings->get(self::CONCURRENCY_KEY, self::CONCURRENCY_DEFAULT)),
+            self::CONCURRENCY_MAX,
         );
 
         $runs = $container->make(RunManager::class);
@@ -146,7 +165,18 @@ class BotDrainJob extends AbstractJob
                 ->orderByDesc(BotAccount::TABLE.'.priority')
                 ->orderBy(TaskRun::TABLE.'.id')
                 ->limit($batchSize)
-                ->get([TaskRun::TABLE.'.*']);
+                // 只取领取所需列：payload 是诊断摘要，列表领取不必读大 JSON 列。
+                ->get([
+                    TaskRun::TABLE.'.id',
+                    TaskRun::TABLE.'.task_key',
+                    TaskRun::TABLE.'.bot_user_id',
+                    TaskRun::TABLE.'.status',
+                    TaskRun::TABLE.'.dedupe_key',
+                    TaskRun::TABLE.'.started_at',
+                    TaskRun::TABLE.'.attempts',
+                    TaskRun::TABLE.'.error',
+                    TaskRun::TABLE.'.context',
+                ]);
 
             if ($rows->isEmpty()) {
                 return [];
@@ -201,20 +231,25 @@ class BotDrainJob extends AbstractJob
      */
     private function finalizeExhausted(RunManager $runs, array $items): void
     {
+        // 本波未到最大尝试次数的任务不可能耗尽：省去 SELECT。
+        $ids = [];
+
         foreach ($items as $item) {
-            // 本波未到最大尝试次数的任务不可能耗尽：省去逐条的 SELECT。
-            if ((int) ($item['attempt'] ?? 0) < self::MAX_ATTEMPTS) {
-                continue;
+            if ((int) ($item['attempt'] ?? 0) >= self::MAX_ATTEMPTS) {
+                $ids[] = (int) ($item['run_id'] ?? 0);
             }
+        }
 
-            $run = TaskRun::find((int) ($item['run_id'] ?? 0));
+        if ($ids === []) {
+            return;
+        }
 
-            if (
-                $run === null
-                || $run->isFinal()
-                || $run->status !== TaskRun::STATUS_PENDING
-                || (int) $run->attempts < self::MAX_ATTEMPTS
-            ) {
+        // 一次查询取回所有候选行，避免逐条 find 的 N 次查询。
+        $byId = TaskRun::query()->whereIn('id', $ids)->get()->keyBy('id');
+
+        foreach ($byId as $run) {
+            /** @var TaskRun $run */
+            if ($run->status !== TaskRun::STATUS_PENDING || (int) $run->attempts < self::MAX_ATTEMPTS) {
                 continue;
             }
 

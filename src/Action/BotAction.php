@@ -15,6 +15,7 @@ namespace Lcoy\BotPlatform\Action;
 
 use Flarum\Api\Client;
 use Flarum\User\User;
+use Lcoy\BotPlatform\Contracts\ActionContext;
 use Psr\Http\Message\ResponseInterface;
 
 /**
@@ -46,12 +47,14 @@ use Psr\Http\Message\ResponseInterface;
  *            （依赖 fof/byobu；未启用时调用会以 4xx 失败）
  *  查询      get / findDiscussion / findPost / recentDiscussions /
  *            discussionPosts / findUser / searchUsers
+ *  扩展动作  action（调用内置/第三方 BotActionHandler，见 Contracts 与 Extend\BotActions）
  *  兜底      request（任意 JSON:API 端点）
  */
 class BotAction
 {
     public function __construct(
         private readonly Client $client,
+        private readonly BotActionRegistry $actions,
     ) {
     }
 
@@ -324,11 +327,11 @@ class BotAction
      */
     public function discussionsByTag(User $actor, string $tagSlug, array $queryParams = []): array
     {
-        $filter = $queryParams['filter'] ?? [];
+        // 合并而非覆盖调用方传入的 filter（如 filter[q]），并防非数组脏值。
+        $filter = is_array($queryParams['filter'] ?? null) ? $queryParams['filter'] : [];
         $filter['tag'] = $tagSlug;
-        $queryParams['filter'] = $filter;
 
-        return $this->get($actor, '/discussions', $queryParams);
+        return $this->get($actor, '/discussions', ['filter' => $filter] + $queryParams);
     }
 
     // -- 互动 ---------------------------------------------------------------
@@ -825,6 +828,7 @@ class BotAction
      */
     public function get(User $actor, string $path, array $queryParams = []): array
     {
+        $path = '/'.ltrim($path, '/');
         $payload = $this->readPayload($actor, $path, $queryParams);
 
         if (! empty($payload['errors'])) {
@@ -904,6 +908,25 @@ class BotAction
         ]);
     }
 
+    // -- 扩展动作 -----------------------------------------------------------
+
+    /**
+     * 调用任意已注册的扩展动作（由 Extend\BotActions / BotActionHandler 提供）。
+     *
+     * 既包括平台内置 Provider（低优先级），也包括第三方扩展注册的动作；
+     * 输入会按 describe()['input'] 校验并填充默认值，权限/审计规则统一。
+     *
+     * @param array<string, mixed> $input
+     * @param ActionContext|null $context 任务内建议传 ActionContext::fromTaskContext($actor, $context)
+     *
+     * @throws BotActionFailed 未知动作、输入校验失败或动作执行失败
+     * @throws \Lcoy\BotPlatform\Capability\CapabilityDenied 机器人缺少动作声明的能力
+     */
+    public function action(User $actor, string $name, array $input = [], ?ActionContext $context = null): mixed
+    {
+        return $this->actions->call($actor, $name, $input, $context);
+    }
+
     // -- 兜底 ---------------------------------------------------------------
 
     /**
@@ -917,6 +940,8 @@ class BotAction
      */
     public function request(User $actor, string $method, string $path, array $body = []): array
     {
+        $path = '/'.ltrim($path, '/');
+
         try {
             $response = $this->client
                 ->withActor($this->cleanActor($actor))
@@ -995,10 +1020,7 @@ class BotAction
      */
     private function tagIdentifiers(User $actor, array $tagIds): array
     {
-        return array_map(
-            static fn (string $id): array => ['type' => 'tags', 'id' => $id],
-            $this->resolveTagIds($actor, $tagIds),
-        );
+        return $this->recipientIdentifiers($this->resolveTagIds($actor, $tagIds), 'tags');
     }
 
     /**
@@ -1121,6 +1143,8 @@ class BotAction
      */
     private function readPayload(User $actor, string $path, array $queryParams = []): array
     {
+        $path = '/'.ltrim($path, '/');
+
         try {
             $response = $this->client
                 ->withActor($this->cleanActor($actor))

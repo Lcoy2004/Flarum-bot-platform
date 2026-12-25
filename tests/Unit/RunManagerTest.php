@@ -183,4 +183,56 @@ final class RunManagerTest extends DatabaseTestCase
         self::assertSame(1, TaskRun::query()->count());
         self::assertNotNull(TaskRun::find($active->id));
     }
+
+    public function test_long_dedupe_key_is_hashed_deterministically(): void
+    {
+        $raw = str_repeat('k', 400);
+
+        $first = $this->runs->claim('fake', 7, $raw);
+
+        self::assertNotNull($first);
+        self::assertStringStartsWith('sha256:', (string) $first->dedupe_key);
+        self::assertSame(71, strlen((string) $first->dedupe_key));
+
+        // 同一超长原始键仍映射到同一 dedupe_key，去重语义不变。
+        self::assertNull($this->runs->claim('fake', 7, $raw));
+        self::assertSame(1, TaskRun::query()->count());
+
+        // 不同原始键不冲突。
+        self::assertNotNull($this->runs->claim('fake', 7, $raw.'x'));
+    }
+
+    public function test_terminal_state_is_not_overwritten_by_late_transition(): void
+    {
+        $run = $this->runs->claim('fake', 7, 'late');
+        $this->runs->markRunning($run, 1);
+        $this->runs->markFailed($run, '已被清扫');
+
+        // 迟到的子进程结果不能把终态改回 success/pending。
+        self::assertFalse($this->runs->markSuccess($run));
+        self::assertFalse($this->runs->markAttemptFailed($run, '迟到的失败'));
+
+        $fresh = TaskRun::find($run->id);
+        self::assertSame(TaskRun::STATUS_FAILED, $fresh->status);
+        self::assertStringContainsString('已被清扫', (string) $fresh->error);
+    }
+
+    public function test_prune_finished_deletes_in_chunks(): void
+    {
+        for ($i = 0; $i < 5; $i++) {
+            $old = $this->runs->claim('fake', 7, 'chunk-'.$i);
+            $this->runs->markSuccess($old);
+            TaskRun::query()->whereKey($old->id)->update(['updated_at' => Carbon::now()->subDays(60)]);
+        }
+
+        $fresh = $this->runs->claim('fake', 7, 'chunk-fresh');
+        $this->runs->markSuccess($fresh);
+
+        // 每批 2 条：需多批才能删完 5 条历史记录，且不能漏删/误删。
+        $deleted = $this->runs->pruneFinished(30, null, 2);
+
+        self::assertSame(5, $deleted);
+        self::assertSame(1, TaskRun::query()->count());
+        self::assertNotNull(TaskRun::find($fresh->id));
+    }
 }

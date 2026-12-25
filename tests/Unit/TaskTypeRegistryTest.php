@@ -66,6 +66,17 @@ final class TaskTypeRegistryTest extends TestCase
         $registry->all();
     }
 
+    public function test_invalid_key_is_skipped(): void
+    {
+        $registry = new TaskTypeRegistry(
+            [OverlongKeyTask::class, EmptyKeyTask::class, CronTask::class],
+            static fn (string $class) => new $class(),
+        );
+
+        // 超出 task_key varchar(100) 或空 key 的类型直接跳过。
+        self::assertSame(['cron-task'], array_keys($registry->all()));
+    }
+
     public function test_broken_constructor_is_isolated_and_not_retried(): void
     {
         $calls = 0;
@@ -145,6 +156,22 @@ final class EventOnlyTask extends FakeTask
     public function getEvents(): array
     {
         return [\Flarum\Post\Event\Posted::class];
+    }
+}
+
+final class OverlongKeyTask extends FakeTask
+{
+    public function getKey(): string
+    {
+        return str_repeat('k', TaskTypeRegistry::MAX_KEY_LENGTH + 1);
+    }
+}
+
+final class EmptyKeyTask extends FakeTask
+{
+    public function getKey(): string
+    {
+        return '';
     }
 }
 

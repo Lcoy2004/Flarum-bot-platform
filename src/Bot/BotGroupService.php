@@ -16,6 +16,7 @@ namespace Lcoy\BotPlatform\Bot;
 use Carbon\Carbon;
 use Flarum\Group\Group;
 use Flarum\Settings\SettingsRepositoryInterface;
+use Illuminate\Database\UniqueConstraintViolationException;
 
 /**
  * Bot 分组的自动维护。
@@ -67,6 +68,7 @@ class BotGroupService
      */
     public function ensure(): Group
     {
+        $configuredId = (string) $this->settings->get(self::SETTING_KEY, '');
         $group = $this->configured();
 
         if ($group === null) {
@@ -86,7 +88,7 @@ class BotGroupService
             $group->save();
         }
 
-        if ((string) $this->settings->get(self::SETTING_KEY) !== (string) $group->id) {
+        if ($configuredId !== (string) $group->id) {
             $this->settings->set(self::SETTING_KEY, (string) $group->id);
         }
 
@@ -106,11 +108,16 @@ class BotGroupService
             return false;
         }
 
-        $group->users()->attach($userId, [
-            // group_user.created_at 由 Flarum 2022 迁移加入；显式提供以兼容
-            // 关闭了模型时间戳的连接。
-            'created_at' => Carbon::now(),
-        ]);
+        try {
+            $group->users()->attach($userId, [
+                // group_user.created_at 由 Flarum 2022 迁移加入；显式提供以兼容
+                // 关闭了模型时间戳的连接。
+                'created_at' => Carbon::now(),
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            // 并发添加同一成员：group_user 复合主键兜底，视为已加入。
+            return false;
+        }
 
         return true;
     }
