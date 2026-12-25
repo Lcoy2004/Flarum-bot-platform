@@ -116,11 +116,19 @@ class BotTaskBatchJob extends AbstractJob
     public function failed(?\Throwable $e = null): void
     {
         $runs = resolve(RunManager::class);
+        $runIds = array_values(array_unique(array_map(
+            static fn (array $item): int => (int) ($item['run_id'] ?? 0),
+            $this->items,
+        )));
+        $byId = TaskRun::query()
+            ->whereIn('id', $runIds)
+            ->get()
+            ->keyBy('id');
 
         foreach ($this->items as $item) {
-            $run = TaskRun::find((int) ($item['run_id'] ?? 0));
+            $run = $byId->get((int) ($item['run_id'] ?? 0));
 
-            if ($run === null || $run->isFinal()) {
+            if (! $run instanceof TaskRun || $run->isFinal()) {
                 continue;
             }
 

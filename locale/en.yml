@@ -12,11 +12,9 @@ lcoy-bot-platform:
       section_schedule: Scheduler heartbeat
       section_schedule_help: The heartbeat is driven by the system cron via `php flarum schedule:run`; it only decides what is due and enqueues it. Tasks run in the queue worker.
       section_throughput: Concurrency & throughput
-      section_throughput_help: 'One worker is enough for concurrency: every trigger enqueues a single unified Drain job, which claims runnable records from the database by bot weight (up to batch_size per wave) and fans them out to a shared child-process pool.'
-      batch_size_label: Tasks claimed per drain wave
-      batch_size_help: Maximum runnable records one drain wave claims (1..200, default 20). Each wave is also capped at 4 × concurrency so it stays within the drain time budget; larger → higher throughput per wave, smaller → finer waves.
-      concurrency_label: Concurrent child processes
-      concurrency_help: How many PHP child processes the shared pool runs at once (1..16, default 4). One worker can already run in parallel; raise it only if the server has the CPU and memory to spare.
+      section_throughput_help: 'Bot tasks are executed in the background by the queue worker (`queue:work`). Schedule, event and manual triggers all enter the same queue; the worker picks up pending tasks and runs several of them at once in separate PHP child processes. In most cases a single queue worker is all you need to use the full concurrency set below.'
+      concurrency_label: Tasks running at the same time
+      concurrency_help: 'Maximum number of bot tasks that may run simultaneously (1..16, default 4). Raising it increases throughput but uses more CPU and memory — keep it at or below the number of CPU cores. Each task is aborted and marked failed if it runs longer than 300 seconds.'
       section_reliability: Run records & self-healing
       section_reliability_help: How long run records are kept, and when a stuck record is swept as failed after a worker crash.
       section_events: Event triggers

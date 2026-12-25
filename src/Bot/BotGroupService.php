@@ -16,7 +16,6 @@ namespace Lcoy\BotPlatform\Bot;
 use Carbon\Carbon;
 use Flarum\Group\Group;
 use Flarum\Settings\SettingsRepositoryInterface;
-use Illuminate\Database\UniqueConstraintViolationException;
 
 /**
  * Bot 分组的自动维护。
@@ -68,8 +67,8 @@ class BotGroupService
      */
     public function ensure(): Group
     {
-        $configuredId = (string) $this->settings->get(self::SETTING_KEY, '');
-        $group = $this->configured();
+        $configuredId = (int) $this->settings->get(self::SETTING_KEY, 0);
+        $group = $configuredId > 0 ? Group::find($configuredId) : null;
 
         if ($group === null) {
             $group = Group::query()
@@ -88,7 +87,7 @@ class BotGroupService
             $group->save();
         }
 
-        if ($configuredId !== (string) $group->id) {
+        if ($configuredId !== (int) $group->id) {
             $this->settings->set(self::SETTING_KEY, (string) $group->id);
         }
 
@@ -97,29 +96,27 @@ class BotGroupService
 
     /**
      * 把用户加入 Bot 分组（幂等）。返回是否新增了成员关系。
+     *
+     * 用 insertOrIgnore 一次完成「不存在才插入」：省掉先 SELECT exists
+     * 再 INSERT 的两次往返，并发插入同一成员时由 group_user 复合主键
+     * 保证幂等。
      */
     public function addUser(int $userId): bool
     {
         $group = $this->ensure();
+        $users = $group->users();
 
-        $alreadyMember = $group->users()->where('users.id', $userId)->exists();
-
-        if ($alreadyMember) {
-            return false;
-        }
-
-        try {
-            $group->users()->attach($userId, [
+        $inserted = $users->getConnection()
+            ->table($users->getTable())
+            ->insertOrIgnore([
+                'user_id' => $userId,
+                'group_id' => $group->id,
                 // group_user.created_at 由 Flarum 2022 迁移加入；显式提供以兼容
                 // 关闭了模型时间戳的连接。
                 'created_at' => Carbon::now(),
             ]);
-        } catch (UniqueConstraintViolationException) {
-            // 并发添加同一成员：group_user 复合主键兜底，视为已加入。
-            return false;
-        }
 
-        return true;
+        return $inserted > 0;
     }
 
     /**

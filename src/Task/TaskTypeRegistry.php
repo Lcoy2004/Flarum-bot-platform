@@ -36,6 +36,12 @@ class TaskTypeRegistry
     /** @var array<string, BotTaskType> key => 实例（按 getKey() 索引） */
     private array $instances = [];
 
+    /** @var array<string, BotTaskType>|null cron 类型缓存（避免每次 tick 重复扫描全部类型） */
+    private ?array $scheduledCache = null;
+
+    /** @var array<string, array<string, BotTaskType>>|null eventClass => key => 实例（事件触发时 O(1) 命中） */
+    private ?array $eventMapCache = null;
+
     /** 是否已完成一次实例化（全部类都失败时也置位，避免每次调用重复重试）。 */
     private bool $initialized = false;
 
@@ -75,6 +81,10 @@ class TaskTypeRegistry
      */
     public function scheduled(): array
     {
+        if ($this->scheduledCache !== null) {
+            return $this->scheduledCache;
+        }
+
         $scheduled = [];
 
         foreach ($this->all() as $key => $type) {
@@ -87,7 +97,7 @@ class TaskTypeRegistry
             }
         }
 
-        return $scheduled;
+        return $this->scheduledCache = $scheduled;
     }
 
     /**
@@ -98,19 +108,68 @@ class TaskTypeRegistry
      */
     public function forEvent(string $eventClass): array
     {
-        $matched = [];
+        if ($this->eventMapCache === null) {
+            $map = [];
+
+            foreach ($this->all() as $key => $type) {
+                try {
+                    $events = $type->getEvents();
+                } catch (\Throwable) {
+                    // 单个扩展的 getEvents() 抛错不应挡住同事件的其他任务。
+                    continue;
+                }
+
+                if (! is_array($events)) {
+                    continue;
+                }
+
+                foreach ($events as $event) {
+                    if (is_string($event) && $event !== '') {
+                        $map[$event][$key] = $type;
+                    }
+                }
+            }
+
+            $this->eventMapCache = $map;
+        }
+
+        return $this->eventMapCache[$eventClass] ?? [];
+    }
+
+    /**
+     * 全部任务类型的公共元数据（管理 API 与面板共用，避免两侧各写一份拼装与容错）。
+     *
+     * @return array<int, array{
+     *     key: string,
+     *     label: string,
+     *     requiredCapabilities: array<int, string>,
+     *     schedule: ?string,
+     *     events: array<int, string>,
+     *     configSchema: array<int, mixed>,
+     *     provider: class-string<BotTaskType>
+     * }>
+     */
+    public function descriptors(): array
+    {
+        $items = [];
 
         foreach ($this->all() as $key => $type) {
             try {
-                if (in_array($eventClass, $type->getEvents(), true)) {
-                    $matched[$key] = $type;
-                }
+                $items[] = [
+                    'key' => $key,
+                    'label' => $type->getLabel(),
+                    'requiredCapabilities' => $type->getRequiredCapabilities(),
+                    'schedule' => $type->getSchedule(),
+                    'events' => $type->getEvents(),
+                    'configSchema' => $type->getConfigSchema(),
+                    'provider' => $type::class,
+                ];
             } catch (\Throwable) {
-                // 单个扩展的 getEvents() 抛错不应挡住同事件的其他任务。
+                // 单个任务类型的元数据方法抛错只跳过它，不让整个管理接口 500。
             }
         }
 
-        return $matched;
+        return $items;
     }
 
     public function get(string $key): ?BotTaskType

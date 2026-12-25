@@ -61,10 +61,12 @@ class PanelController implements RequestHandlerInterface
         RequestUtil::getActor($request)->assertAdmin();
 
         $accounts = $this->accounts();
+        $tasks = $this->tasks();
 
         $html = $this->view->make('lcoy-bot-platform::admin.panel', [
             'csrfToken' => (string) $request->getAttribute('session')->token(),
-            'tasks' => $this->tasks(),
+            'tasks' => $tasks,
+            'tags' => $this->tasksNeedTags($tasks) ? $this->tagOptions() : [],
             'accounts' => $accounts,
             // 由站点路由配置推导根相对路径，兼容子目录部署与自定义 admin/api 路径。
             'panelEndpoint' => self::pathOf($this->url, 'admin', '/admin').'/bot-platform/panel',
@@ -113,25 +115,84 @@ class PanelController implements RequestHandlerInterface
     {
         $items = [];
 
-        foreach ($this->registry->all() as $type) {
-            try {
-                $items[] = [
-                    'key' => $type->getKey(),
-                    'label' => $type->getLabel(),
-                    'schedule' => $type->getSchedule(),
-                    'events' => $type->getEvents(),
-                    'capabilities' => $type->getRequiredCapabilities(),
-                    'provider' => $type::class,
-                    // 来源扩展：界面用它回答「扩展是否成功加载」。
-                    'source' => $this->sources->resolve($type::class),
-                    'schema' => $type->getConfigSchema(),
-                ];
-            } catch (\Throwable) {
-                // 单个任务类型的元数据方法抛错只跳过它，不让整个面板 500。
-            }
+        foreach ($this->registry->descriptors() as $descriptor) {
+            $items[] = [
+                'key' => $descriptor['key'],
+                'label' => $descriptor['label'],
+                'schedule' => $descriptor['schedule'],
+                'events' => $descriptor['events'],
+                'capabilities' => $descriptor['requiredCapabilities'],
+                'provider' => $descriptor['provider'],
+                // 来源扩展：界面用它回答「扩展是否成功加载」。
+                'source' => $this->sources->resolve($descriptor['provider']),
+                'schema' => $descriptor['configSchema'],
+            ];
         }
 
         usort($items, static fn (array $a, array $b): int => strcmp($a['label'], $b['label']));
+
+        return $items;
+    }
+
+    /**
+     * 是否有任务声明了标签类字段（type 为 tag / tags）：没有就不查标签表，
+     * 避免未使用标签的站点产生无意义查询。
+     *
+     * @param array<int, array<string, mixed>> $tasks
+     */
+    private function tasksNeedTags(array $tasks): bool
+    {
+        foreach ($tasks as $task) {
+            $schema = is_array($task['schema'] ?? null) ? $task['schema'] : [];
+
+            foreach ($schema as $field) {
+                $type = is_array($field) ? ($field['type'] ?? '') : '';
+
+                if ($type === 'tag' || $type === 'tags') {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * 读取论坛标签供面板的标签选择器使用（id / 名称 / slug / 颜色 / 层级）。
+     * 仅在 flarum/tags 可用时读取；任何异常返回空数组，面板退化为
+     * 「无标签可选」提示而不影响其他任务类型。
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function tagOptions(): array
+    {
+        if (! class_exists(\Flarum\Tags\Tag::class)) {
+            return [];
+        }
+
+        try {
+            $rows = \Flarum\Tags\Tag::query()
+                ->orderBy('position')
+                ->orderBy('id')
+                ->get();
+        } catch (\Throwable) {
+            return [];
+        }
+
+        $items = [];
+
+        foreach ($rows as $tag) {
+            $items[] = [
+                'id' => (int) $tag->id,
+                'name' => (string) $tag->name,
+                'slug' => (string) $tag->slug,
+                'color' => (string) ($tag->color ?? ''),
+                'parentId' => (int) ($tag->parent_id ?? 0),
+                'position' => (int) ($tag->position ?? 0),
+                'isHidden' => (bool) ($tag->is_hidden ?? false),
+                'isRestricted' => (bool) ($tag->is_restricted ?? false),
+            ];
+        }
 
         return $items;
     }
@@ -188,13 +249,6 @@ class PanelController implements RequestHandlerInterface
             'retentionDays' => (int) $this->settings->get('lcoy-bot-platform.runs.retention_days', 30),
             'staleMinutes' => (int) $this->settings->get('lcoy-bot-platform.stale.minutes', 120),
             'ignoreBotActors' => (bool) $this->settings->get('lcoy-bot-platform.events.ignore_bot_actors', true),
-            'batchSize' => BotDrainJob::clampSetting(
-                $this->settings,
-                BotDrainJob::BATCH_SIZE_KEY,
-                BotDrainJob::BATCH_SIZE_DEFAULT,
-                BotDrainJob::BATCH_SIZE_MIN,
-                BotDrainJob::BATCH_SIZE_MAX,
-            ),
             'concurrency' => BotDrainJob::clampSetting(
                 $this->settings,
                 BotDrainJob::CONCURRENCY_KEY,

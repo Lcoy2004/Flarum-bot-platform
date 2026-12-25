@@ -32,10 +32,11 @@ use Lcoy\BotPlatform\Console\RunTaskCommand;
 use Lcoy\BotPlatform\Console\TickCommand;
 use Lcoy\BotPlatform\Console\TickSchedule;
 use Lcoy\BotPlatform\Event\Listener\DiscussionStarted as DiscussionStartedListener;
+use Lcoy\BotPlatform\Event\Listener\PolicySaved as PolicySavedListener;
 use Lcoy\BotPlatform\Event\Listener\PostPosted as PostPostedListener;
 use Lcoy\BotPlatform\Task\NoopTask;
 
-return [
+$extenders = [
     // 平台容器绑定：任务类型注册表、机器人账号服务、运行记录管理器。
     (new Extend\ServiceProvider())->register(BotPlatformServiceProvider::class),
 
@@ -96,7 +97,10 @@ return [
     // DiscussionWasStarted 不存在），这里使用 2.x 的实际类名。
     (new Extend\Event())
         ->listen(Posted::class, [PostPostedListener::class, 'handle'])
-        ->listen(DiscussionStarted::class, [DiscussionStartedListener::class, 'handle']),
+        ->listen(DiscussionStarted::class, [DiscussionStartedListener::class, 'handle'])
+        // FoF Terms 条款新增/更新后自动为全部机器人补接受记录。
+        // 用 ::class 常量构造事件名：fof/terms 未安装时也不会触发自动加载。
+        ->listen('eloquent.saved: '.\FoF\Terms\Policy::class, [PolicySavedListener::class, 'handle']),
 
     // 内置示例任务：无外部依赖，默认不对任何机器人启用（需要在机器人
     // 的任务配置里显式开启），用于测试与文档演示。
@@ -113,8 +117,7 @@ return [
         ->default('lcoy-bot-platform.runs.retention_days', 30)
         ->default('lcoy-bot-platform.stale.minutes', 120)
         ->default('lcoy-bot-platform.events.ignore_bot_actors', true)
-        // 并发与吞吐：每波 Drain 领取任务数、共享子进程池并发数。
-        ->default('lcoy-bot-platform.dispatch.batch_size', 20)
+        // 并发与吞吐：共享子进程池并发数（每波领取量按并发数自动推导）。
         ->default('lcoy-bot-platform.dispatch.concurrency', 4),
 
     // -- 管理 API（全部 admin-only，控制器内部 assertAdmin）------------------
@@ -129,3 +132,25 @@ return [
         ->post('/bot-platform/run', 'lcoy.bot-platform.run', ManualRunController::class)
         ->post('/bot-platform/settings', 'lcoy.bot-platform.settings.store', SettingsController::class),
 ];
+
+// FoF Anti Spam 的 URL 检测器会把机器人生成的站内目录链接（成百上千条）
+// 判定为垃圾外链并置为待审。机器人账号由管理员配置且本身受权限守卫约束，
+// 这里只对已注册机器人放行 URL 白名单，不影响普通用户的风控。
+if (class_exists(\FoF\AntiSpam\Extend\ContentFilter::class)) {
+    $botUrlAllowed = [];
+
+    $extenders[] = (new \FoF\AntiSpam\Extend\ContentFilter())
+        ->allowDomainCallback(static function (\Psr\Http\Message\UriInterface $uri, \Flarum\User\User $user) use (&$botUrlAllowed): bool {
+            $userId = (int) $user->id;
+
+            if ($userId <= 0) {
+                return false;
+            }
+
+            // 目录正文一次检测会回调上百条链接，按用户缓存结果避免重复查询。
+            return $botUrlAllowed[$userId] ??= resolve(\Lcoy\BotPlatform\Bot\BotAccountService::class)
+                ->isBotUser($userId);
+        });
+}
+
+return $extenders;

@@ -184,7 +184,6 @@ final class AdminSecurityTest extends TestCase
             'lcoy-bot-platform.events.ignore_bot_actors' => '1',
             'lcoy-bot-platform.runs.retention_days' => '30',
             'lcoy-bot-platform.stale.minutes' => ' 15 ',
-            BotDrainJob::BATCH_SIZE_KEY => '25',
             BotDrainJob::CONCURRENCY_KEY => '2',
         ]);
 
@@ -194,14 +193,13 @@ final class AdminSecurityTest extends TestCase
         self::assertTrue($normalized['lcoy-bot-platform.events.ignore_bot_actors']);
         self::assertSame(30, $normalized['lcoy-bot-platform.runs.retention_days']);
         self::assertSame(15, $normalized['lcoy-bot-platform.stale.minutes']);
-        self::assertSame(25, $normalized[BotDrainJob::BATCH_SIZE_KEY]);
         self::assertSame(2, $normalized[BotDrainJob::CONCURRENCY_KEY]);
 
         [$normalized, $errors] = $normalize->invoke($controller, [
             'lcoy-bot-platform.tick.frequency' => '7min',
             'lcoy-bot-platform.tick.enabled' => 'maybe',
             'lcoy-bot-platform.runs.retention_days' => '3abc',
-            BotDrainJob::BATCH_SIZE_KEY => (string) (BotDrainJob::BATCH_SIZE_MAX + 1),
+            BotDrainJob::CONCURRENCY_KEY => (string) (BotDrainJob::CONCURRENCY_MAX + 1),
         ]);
 
         self::assertSame([], $normalized);
@@ -209,7 +207,7 @@ final class AdminSecurityTest extends TestCase
             'lcoy-bot-platform.tick.frequency',
             'lcoy-bot-platform.tick.enabled',
             'lcoy-bot-platform.runs.retention_days',
-            BotDrainJob::BATCH_SIZE_KEY,
+            BotDrainJob::CONCURRENCY_KEY,
         ], array_keys($errors));
     }
 

@@ -123,6 +123,48 @@ final class TaskTypeRegistryTest extends TestCase
         self::assertSame(['event-task'], array_keys($registry->forEvent(\Flarum\Post\Event\Posted::class)));
         self::assertSame([], array_keys($registry->forEvent(\Flarum\Discussion\Event\Started::class)));
     }
+
+    public function test_scheduled_and_event_views_are_cached(): void
+    {
+        $registry = new TaskTypeRegistry(
+            [CountingEventTask::class],
+            static fn (string $class) => new $class(),
+        );
+
+        $type = $registry->get('counting-event');
+        self::assertInstanceOf(CountingEventTask::class, $type);
+
+        $registry->scheduled();
+        $registry->scheduled();
+        $registry->forEvent(\Flarum\Post\Event\Posted::class);
+        $registry->forEvent(\Flarum\Post\Event\Posted::class);
+
+        self::assertSame(1, $type->scheduleCalls);
+        self::assertSame(1, $type->eventCalls, '事件映射只需扫描一次，后续事件 O(1) 命中');
+    }
+
+    public function test_descriptors_expose_common_metadata(): void
+    {
+        $registry = new TaskTypeRegistry(
+            [CronTask::class, EventOnlyTask::class],
+            static fn (string $class) => new $class(),
+        );
+
+        $descriptors = $registry->descriptors();
+
+        self::assertCount(2, $descriptors);
+        self::assertSame([
+            'key' => 'cron-task',
+            'label' => 'Fake Task fake',
+            'requiredCapabilities' => [],
+            'schedule' => '*/10 * * * *',
+            'events' => [],
+            'configSchema' => [],
+            'provider' => CronTask::class,
+        ], $descriptors[0]);
+        self::assertSame('event-task', $descriptors[1]['key']);
+        self::assertSame([\Flarum\Post\Event\Posted::class], $descriptors[1]['events']);
+    }
 }
 
 final class DuplicateTask extends FakeTask
@@ -193,6 +235,31 @@ final class BrokenScheduleTask extends FakeTask
     public function getSchedule(): ?string
     {
         throw new \RuntimeException('坏掉的 getSchedule');
+    }
+}
+
+final class CountingEventTask extends FakeTask
+{
+    public int $scheduleCalls = 0;
+    public int $eventCalls = 0;
+
+    public function getKey(): string
+    {
+        return 'counting-event';
+    }
+
+    public function getSchedule(): ?string
+    {
+        $this->scheduleCalls++;
+
+        return '*/5 * * * *';
+    }
+
+    public function getEvents(): array
+    {
+        $this->eventCalls++;
+
+        return [\Flarum\Post\Event\Posted::class];
     }
 }
 

@@ -10,8 +10,10 @@
         --bp-text: var(--text-color, #333333);
         --bp-muted: var(--muted-color, #7a8594);
         --bp-primary: var(--primary-color, #4a90d9);
-        --bp-border: rgba(0, 0, 0, .12);
+        --bp-border: color-mix(in srgb, var(--text-color, #333333) 14%, transparent);
+        --bp-border-strong: color-mix(in srgb, var(--text-color, #333333) 24%, transparent);
         --bp-radius: var(--border-radius, 6px);
+        --bp-shadow: 0 1px 2px rgba(0, 0, 0, .04);
         --bp-danger: #d9534f;
         --bp-ok: #3c9d5d;
 
@@ -21,92 +23,148 @@
         line-height: 1.5;
     }
 
-    @media (prefers-color-scheme: dark) {
-        .BpRoot { --bp-border: rgba(255, 255, 255, .14); }
-    }
-
     .BpRoot, .BpRoot * { box-sizing: border-box; }
 
-    .BpWrap { max-width: 1280px; margin: 0 auto; }
+    .BpWrap { max-width: 1280px; margin: 0 auto; padding-bottom: 32px; }
 
     /* -- 页头 ---------------------------------------------------------- */
-    .BpHeader {
+    .BpHeader { margin-bottom: 18px; }
+    .BpHeader h1 { margin: 0 0 4px; font-size: 22px; font-weight: 700; }
+    .BpSub { margin: 0; color: var(--bp-muted); max-width: 760px; line-height: 1.6; }
+
+    /* -- 运行概览：四张指标卡 + 元信息条 --------------------------------- */
+    .BpOverview { margin-bottom: 20px; }
+
+    .BpStatGrid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+        margin-bottom: 10px;
+    }
+
+    @media (max-width: 1000px) {
+        .BpStatGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 560px) {
+        .BpStatGrid { grid-template-columns: 1fr; }
+    }
+
+    .BpStat {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 14px 16px;
+        background: var(--bp-bg);
+        border: 1px solid var(--bp-border);
+        border-radius: 8px;
+        box-shadow: var(--bp-shadow);
+        min-width: 0;
+    }
+
+    .BpStatLabel { font-size: 12px; font-weight: 600; color: var(--bp-muted); }
+    .BpStatValue { display: flex; align-items: center; gap: 7px; font-size: 20px; font-weight: 700; line-height: 1.25; }
+    .BpStatSub { font-size: 12px; color: var(--bp-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .BpDot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+    .BpDot--on { background: var(--bp-ok); }
+    .BpDot--off { background: var(--bp-danger); }
+
+    .BpMetaBar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 22px;
+        padding: 9px 16px;
+        background: var(--bp-panel);
+        border: 1px solid var(--bp-border);
+        border-radius: var(--bp-radius);
+        font-size: 12.5px;
+    }
+
+    .BpMetaItem { color: var(--bp-muted); }
+    .BpMetaItem b { margin-left: 6px; color: var(--bp-text); font-weight: 600; }
+
+    /* -- 主体工作区：左侧任务池，右侧机器人 ----------------------------- */
+    .BpWorkspace {
+        display: grid;
+        grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+        gap: 20px;
+        align-items: start;
+    }
+
+    @media (max-width: 900px) {
+        .BpWorkspace { grid-template-columns: 1fr; }
+    }
+
+    .BpCard {
+        background: var(--bp-panel);
+        border: 1px solid var(--bp-border);
+        border-radius: 8px;
+        padding: 16px 18px 18px;
+        min-width: 0;
+    }
+
+    @media (min-width: 901px) {
+        .BpPoolPanel {
+            position: sticky;
+            top: 16px;
+            max-height: calc(100vh - 32px);
+            overflow-y: auto;
+        }
+    }
+
+    .BpSectionHead {
         display: flex;
         align-items: flex-start;
         justify-content: space-between;
-        gap: 16px;
+        gap: 12px 18px;
         flex-wrap: wrap;
-        margin-bottom: 18px;
+        margin-bottom: 14px;
     }
 
-    .BpHeader h1 { margin: 0 0 4px; font-size: 22px; font-weight: 700; }
-    .BpSub { margin: 0; color: var(--bp-muted); max-width: 720px; }
+    .BpSectionHeadText { min-width: 0; flex: 1 1 240px; }
+    .BpSectionHead h2 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; font-size: 16px; font-weight: 700; }
+    .BpHint { margin: 0; color: var(--bp-muted); font-size: 12.5px; line-height: 1.55; }
 
-        /* -- 状态条 -------------------------------------------------------- */
-        .BpStatus {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px 22px;
-            padding: 12px 16px;
-            margin-bottom: 20px;
-            background: var(--bp-panel);
-            border: 1px solid var(--bp-border);
-            border-radius: var(--bp-radius);
-        }
-
-        .BpStatusItem { display: flex; align-items: baseline; gap: 6px; }
-        .BpStatusItem b { font-weight: 600; }
-        .BpStatusItem span { color: var(--bp-muted); }
-        .BpDot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-        .BpDot--on { background: var(--bp-ok); }
-        .BpDot--off { background: var(--bp-danger); }
-
-        /* -- 两栏布局 ------------------------------------------------------ */
-        .BpGrid {
-            display: grid;
-            grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
-            gap: 20px;
-            align-items: start;
-        }
-
-        @media (max-width: 900px) {
-            .BpGrid { grid-template-columns: 1fr; }
-        }
-
-        .BpPanel {
-            background: var(--bp-panel);
-            border: 1px solid var(--bp-border);
-            border-radius: var(--bp-radius);
-            padding: 16px;
-        }
-
-        .BpPanel h2 { margin: 0 0 4px; font-size: 15px; font-weight: 700; }
-        .BpHint { margin: 0 0 12px; color: var(--bp-muted); font-size: 12.5px; }
+    .BpCount {
+        font-size: 11.5px;
+        font-weight: 500;
+        color: var(--bp-muted);
+        padding: 1px 7px;
+        border: 1px solid var(--bp-border);
+        border-radius: 999px;
+        background: var(--bp-bg);
+        white-space: nowrap;
+    }
 
         /* -- 任务池 -------------------------------------------------------- */
-        .BpPoolList { display: flex; flex-direction: column; gap: 8px; min-height: 56px; }
+        .BpPoolList { display: flex; flex-direction: column; gap: 10px; min-height: 64px; }
         .BpPoolList.BpDropActive { outline: 2px dashed var(--bp-primary); outline-offset: 4px; border-radius: var(--bp-radius); }
 
         .BpTask {
             display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 9px 10px;
+            align-items: flex-start;
+            gap: 8px;
+            padding: 11px 12px;
             background: var(--bp-bg);
             border: 1px solid var(--bp-border);
             border-left: 3px solid var(--bp-primary);
-            border-radius: var(--bp-radius);
+            border-radius: 6px;
+            box-shadow: var(--bp-shadow);
             cursor: grab;
             user-select: none;
+            transition: border-color .12s, box-shadow .12s;
         }
 
+        .BpTask:hover { box-shadow: 0 2px 6px rgba(0, 0, 0, .06); }
         .BpTask:active { cursor: grabbing; }
         .BpTask.BpDragging { opacity: .45; }
         .BpTaskBody { min-width: 0; flex: 1; }
-        .BpTaskName { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .BpTaskMeta { display: block; color: var(--bp-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .BpTaskName { display: block; font-size: 13.5px; font-weight: 600; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .BpTaskMeta { display: block; margin-top: 1px; color: var(--bp-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .BpTaskBadge {
             flex: none;
+            margin-top: 1px;
             font-size: 11px;
             padding: 1px 7px;
             border-radius: 999px;
@@ -117,19 +175,20 @@
         }
 
         /* -- 任务来源 / 操作 / 配置表单 -------------------------------------- */
-        .BpSummary { font-weight: 400; font-size: 12px; color: var(--bp-muted); margin-left: 6px; }
-
         .BpTaskSource {
             display: block;
             margin-top: 2px;
             font-size: 11.5px;
             color: var(--bp-muted);
             opacity: .85;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
 
-        .BpTaskWrap { display: flex; flex-direction: column; gap: 6px; }
+        .BpTaskWrap { display: flex; flex-direction: column; min-width: 0; }
 
-        .BpTaskActions { display: flex; align-items: center; gap: 2px; flex: none; }
+        .BpTaskActions { display: flex; align-items: center; gap: 4px; flex: none; }
 
         .BpTaskAction {
             border: 1px solid var(--bp-border);
@@ -137,9 +196,11 @@
             color: var(--bp-muted);
             font: inherit;
             font-size: 12px;
-            padding: 3px 8px;
+            padding: 3px 9px;
             border-radius: var(--bp-radius);
             cursor: pointer;
+            white-space: nowrap;
+            transition: color .12s, border-color .12s, background .12s;
         }
 
         .BpTaskAction:hover { color: var(--bp-primary); border-color: var(--bp-primary); }
@@ -147,41 +208,265 @@
         /* 任务类型已不在注册表中：扩展被禁用或移除，需要用视觉警告提醒。 */
         .BpTask--missing { border-left-color: var(--bp-danger); }
 
+        /* -- 任务配置面板 ---------------------------------------------------- */
         .BpConfig {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-            padding: 10px 12px;
-            margin-left: 10px;
-            background: var(--bp-panel);
-            border: 1px dashed var(--bp-border);
+            margin: 0 12px 12px;
+            background: var(--bp-bg);
+            border: 1px solid var(--bp-border);
             border-radius: var(--bp-radius);
+            overflow: hidden;
         }
 
-        .BpField { display: flex; flex-direction: column; gap: 4px; }
-        .BpFieldLabel { font-size: 12px; color: var(--bp-muted); }
+        .BpConfigHead {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px 14px;
+            flex-wrap: wrap;
+            padding: 10px 14px;
+            background: color-mix(in srgb, var(--bp-primary) 7%, var(--bp-bg));
+            border-bottom: 1px solid var(--bp-border);
+        }
+
+        .BpConfigTitle { font-size: 13px; font-weight: 700; }
+        .BpConfigTitle span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--bp-muted); }
+        .BpConfigState { font-size: 12px; color: var(--bp-muted); }
+
+        .BpConfigBody {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            padding: 14px;
+        }
+
+        .BpField { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+        .BpFieldHead { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+        .BpFieldLabel { font-size: 13px; font-weight: 600; color: var(--bp-text); }
+        .BpFieldReq { color: var(--bp-danger); font-weight: 400; }
+        .BpFieldHelp { font-size: 12px; color: var(--bp-muted); line-height: 1.55; }
 
         .BpFieldInput {
-            padding: 6px 8px;
+            width: 100%;
+            padding: 8px 10px;
             border: 1px solid var(--bp-border);
             border-radius: var(--bp-radius);
             background: var(--bp-bg);
             color: inherit;
             font: inherit;
             font-size: 13px;
+            transition: border-color .12s, box-shadow .12s;
         }
 
-        .BpField input[type="checkbox"] { width: 16px; height: 16px; }
+        .BpFieldInput:focus {
+            outline: none;
+            border-color: var(--bp-primary);
+            box-shadow: 0 0 0 2px color-mix(in srgb, var(--bp-primary) 16%, transparent);
+        }
+
+        textarea.BpFieldInput { min-height: 78px; resize: vertical; line-height: 1.55; }
+        select.BpFieldInput { cursor: pointer; }
+
+        /* 布尔字段：整行可点击，标题与说明对齐复选框右侧。 */
+        .BpCheckRow {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 10px 12px;
+            background: var(--bp-bg);
+            border: 1px solid var(--bp-border);
+            border-radius: var(--bp-radius);
+            cursor: pointer;
+        }
+
+        .BpCheckRow:hover { border-color: var(--bp-primary); }
+        .BpCheckRow input { width: 16px; height: 16px; margin: 2px 0 0; flex: none; accent-color: var(--bp-primary); cursor: pointer; }
+        .BpCheckText { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+
+        /* -- 标签选择器（读取论坛标签，点选 / 拖入 / 排序） ------------------ */
+        .BpTagPicker { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+
+        @media (max-width: 720px) {
+            .BpTagPicker { grid-template-columns: 1fr; }
+        }
+
+        .BpTagPane {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+            background: var(--bp-bg);
+            border: 1px solid var(--bp-border);
+            border-radius: var(--bp-radius);
+            overflow: hidden;
+        }
+
+        .BpTagPaneHead {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 10px;
+            background: var(--bp-panel);
+            border-bottom: 1px solid var(--bp-border);
+        }
+
+        .BpTagPaneTitle { font-size: 12px; font-weight: 600; color: var(--bp-muted); white-space: nowrap; }
+        .BpTagCount {
+            padding: 0 6px;
+            font-size: 11px;
+            line-height: 18px;
+            border: 1px solid var(--bp-border);
+            border-radius: 999px;
+            background: var(--bp-bg);
+            color: var(--bp-muted);
+        }
+        .BpTagCount--warn { color: var(--bp-danger); border-color: color-mix(in srgb, var(--bp-danger) 45%, transparent); }
+
+        .BpTagSearch {
+            margin-left: auto;
+            width: 116px;
+            padding: 4px 7px;
+            font: inherit;
+            font-size: 12px;
+            color: inherit;
+            background: var(--bp-bg);
+            border: 1px solid var(--bp-border);
+            border-radius: var(--bp-radius);
+        }
+
+        .BpTagSearch:focus { outline: none; border-color: var(--bp-primary); }
+
+        .BpTagList {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 8px;
+            max-height: 214px;
+            overflow-y: auto;
+        }
+
+        .BpTagEmpty { padding: 16px 8px; text-align: center; font-size: 12px; color: var(--bp-muted); line-height: 1.6; }
+
+        .BpTagOption {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            width: 100%;
+            padding: 6px 8px;
+            font: inherit;
+            font-size: 13px;
+            color: inherit;
+            text-align: left;
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: var(--bp-radius);
+            cursor: pointer;
+            user-select: none;
+        }
+
+        .BpTagOption:hover { background: var(--bp-panel); border-color: var(--bp-border); }
+        .BpTagOption:focus-visible { outline: 2px solid var(--bp-primary); outline-offset: -2px; }
+        .BpTagOption.is-selected { background: color-mix(in srgb, var(--bp-primary) 10%, transparent); border-color: color-mix(in srgb, var(--bp-primary) 40%, transparent); }
+        .BpTagOption.is-dragging { opacity: .45; }
+        .BpTagOptionName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .BpTagOption.is-selected .BpTagOptionName::after { content: ' ✓'; color: var(--bp-primary); font-weight: 700; }
+
+        .BpTagDot {
+            flex: none;
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: var(--bp-muted);
+            box-shadow: 0 0 0 1px rgba(0, 0, 0, .08) inset;
+        }
+
+        .BpTagOptionBody { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+        .BpTagOptionMeta { font-size: 11.5px; color: var(--bp-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .BpTagFlag {
+            flex: none;
+            padding: 1px 5px;
+            font-size: 10.5px;
+            line-height: 1.5;
+            border: 1px solid var(--bp-border);
+            border-radius: 999px;
+            background: var(--bp-panel);
+            color: var(--bp-muted);
+            white-space: nowrap;
+        }
+
+        .BpTagDrop {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            flex: 1;
+            min-height: 76px;
+            max-height: 214px;
+            padding: 8px;
+            overflow-y: auto;
+            transition: background .12s, box-shadow .12s;
+        }
+
+        .BpTagDrop--active {
+            background: color-mix(in srgb, var(--bp-primary) 7%, transparent);
+            box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bp-primary) 45%, transparent);
+        }
+
+        .BpTagDropEmpty {
+            margin: auto 0;
+            padding: 8px;
+            text-align: center;
+            font-size: 12px;
+            line-height: 1.6;
+            color: var(--bp-muted);
+            border: 1px dashed var(--bp-border);
+            border-radius: var(--bp-radius);
+        }
+
+        .BpTagDrop .BpInsert { margin: 0; }
+
+        .BpTagChip {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 8px;
+            background: var(--bp-panel);
+            border: 1px solid var(--bp-border);
+            border-radius: var(--bp-radius);
+            cursor: grab;
+            user-select: none;
+        }
+
+        .BpTagChip--static { cursor: default; }
+        .BpTagChip.is-dragging { opacity: .45; }
+        .BpTagChip--warn { border-color: color-mix(in srgb, var(--bp-danger) 45%, transparent); }
+        .BpTagChipBody { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+        .BpTagChipName { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .BpTagChipMeta { font-size: 11.5px; color: var(--bp-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .BpTagChip--warn .BpTagChipMeta { color: var(--bp-danger); }
+
+        .BpTagChipRemove {
+            flex: none;
+            padding: 2px 6px;
+            font-size: 15px;
+            line-height: 1;
+            color: var(--bp-muted);
+            background: transparent;
+            border: 0;
+            border-radius: var(--bp-radius);
+            cursor: pointer;
+        }
+
+        .BpTagChipRemove:hover { color: var(--bp-danger); background: var(--bp-bg); }
 
         /* -- 「+」点击添加（无拖拽环境下的等价操作） ------------------------ */
         .BpTask { flex-wrap: wrap; }
 
         .BpTaskAdd {
-            margin-left: 4px;
+            margin-left: 2px;
             font-size: 14px;
             line-height: 1;
-            padding: 3px 7px;
+            padding: 4px 8px;
         }
+
+        .BpTaskAdd:hover { color: var(--bp-primary); border-color: var(--bp-primary); background: var(--bp-bg); }
 
         .BpPicker {
             flex-basis: 100%;
@@ -189,7 +474,7 @@
             flex-wrap: wrap;
             align-items: center;
             gap: 6px;
-            margin-top: 6px;
+            margin-top: 2px;
             padding-top: 8px;
             border-top: 1px dashed var(--bp-border);
         }
@@ -211,45 +496,145 @@
         .BpPickerItem:hover:not([disabled]) { border-color: var(--bp-primary); color: var(--bp-primary); }
         .BpPickerItem[disabled] { opacity: .5; cursor: not-allowed; }
 
-        .BpTask--assigned { border-left-color: var(--bp-ok); }
+        /* -- 机器人卡片内的已启用任务（列表行，而非嵌套卡片） ---------------- */
+        .BpTask--assigned {
+            align-items: flex-start;
+            padding: 11px 12px;
+            background: transparent;
+            border: 0;
+            border-left: 3px solid var(--bp-ok);
+            border-radius: 0;
+            box-shadow: none;
+            cursor: grab;
+            transition: background .12s;
+        }
 
-        /* -- 机器人卡片 ---------------------------------------------------- */
-        .BpAddRow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+        .BpTask--assigned:hover { background: color-mix(in srgb, var(--bp-text) 4%, transparent); box-shadow: none; }
+        .BpTask--assigned.BpTask--missing { border-left-color: var(--bp-danger); }
+
+        .BpTaskNameRow { display: flex; align-items: center; gap: 6px; min-width: 0; }
+        .BpTaskNameRow .BpTaskName { flex: 0 1 auto; min-width: 0; }
+
+        .BpTaskConfigState {
+            flex: none;
+            padding: 0 6px;
+            line-height: 18px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--bp-muted);
+            background: var(--bp-panel);
+            border: 1px solid var(--bp-border);
+            white-space: nowrap;
+        }
+
+        .BpTaskConfigState--set {
+            color: var(--bp-primary);
+            border-color: color-mix(in srgb, var(--bp-primary) 35%, transparent);
+            background: color-mix(in srgb, var(--bp-primary) 9%, transparent);
+        }
+
+        .BpOrder {
+            flex: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 20px;
+            height: 20px;
+            margin-top: 1px;
+            border-radius: 50%;
+            background: var(--bp-panel);
+            border: 1px solid var(--bp-border);
+            color: var(--bp-muted);
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        /* -- 机器人面板 ---------------------------------------------------- */
+        .BpAddRow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
         .BpAddRow input {
-            width: 140px;
+            width: 120px;
             padding: 7px 10px;
             border: 1px solid var(--bp-border);
             border-radius: var(--bp-radius);
             background: var(--bp-bg);
             color: inherit;
+            font: inherit;
+            font-size: 13px;
+            transition: border-color .12s, box-shadow .12s;
         }
 
+        .BpAddRow input:focus {
+            outline: none;
+            border-color: var(--bp-primary);
+            box-shadow: 0 0 0 2px color-mix(in srgb, var(--bp-primary) 16%, transparent);
+        }
+
+        .BpBotList { display: flex; flex-direction: column; gap: 14px; }
+
         .BpBot {
+            background: var(--bp-bg);
             border: 1px solid var(--bp-border);
-            border-radius: var(--bp-radius);
-            margin-bottom: 14px;
-            background: var(--bp-panel);
+            border-radius: 8px;
+            box-shadow: var(--bp-shadow);
             overflow: hidden;
         }
 
         .BpBotHead {
             display: flex;
             align-items: center;
-            gap: 12px;
-            padding: 12px 14px;
-            border-bottom: 1px solid var(--bp-border);
+            justify-content: space-between;
+            gap: 10px 16px;
             flex-wrap: wrap;
+            padding: 13px 16px;
+            border-bottom: 1px solid var(--bp-border);
         }
 
-        .BpBotName { font-weight: 700; font-size: 15px; }
-        .BpBotName small { font-weight: 400; color: var(--bp-muted); margin-left: 4px; }
-        .BpBotHead .BpSpacer { flex: 1; }
+        .BpBotId { display: flex; align-items: center; gap: 10px; min-width: 0; }
 
-        .BpSwitch { display: inline-flex; align-items: center; gap: 6px; color: var(--bp-muted); font-size: 13px; cursor: pointer; }
-        .BpSwitch input { accent-color: var(--bp-primary); }
+        .BpBot--off .BpBotAvatar { opacity: .55; }
+
+        .BpBotAvatar {
+            flex: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            background: color-mix(in srgb, var(--bp-primary) 14%, transparent);
+            color: var(--bp-primary);
+            font-size: 14px;
+            font-weight: 700;
+        }
+
+        .BpBotIdText { min-width: 0; }
+        .BpBotName { font-weight: 700; font-size: 15px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .BpBotName small { font-weight: 400; color: var(--bp-muted); margin-left: 4px; }
+        .BpBotSub { display: flex; align-items: center; gap: 8px; margin-top: 2px; font-size: 12px; color: var(--bp-muted); }
+
+        .BpTag {
+            display: inline-block;
+            padding: 0 6px;
+            line-height: 18px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        .BpTag--on { color: var(--bp-ok); background: color-mix(in srgb, var(--bp-ok) 14%, transparent); }
+        .BpTag--off { color: var(--bp-danger); background: color-mix(in srgb, var(--bp-danger) 12%, transparent); }
+
+        .BpBotControls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-left: auto; }
+        .BpWeightField { display: inline-flex; align-items: center; gap: 6px; }
+        .BpControlLabel { font-size: 12px; color: var(--bp-muted); white-space: nowrap; }
+
+        .BpSwitch { display: inline-flex; align-items: center; gap: 6px; color: var(--bp-muted); font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+        .BpSwitch input { accent-color: var(--bp-primary); margin: 0; }
 
         .BpPriority {
-            width: 76px;
+            width: 64px;
             padding: 4px 6px;
             border: 1px solid var(--bp-border);
             border-radius: var(--bp-radius);
@@ -259,36 +644,40 @@
             font-size: 12px;
         }
 
-        .BpBotBody { padding: 12px 14px 14px; }
-        .BpPersonaInput {
-            width: 100%;
-            padding: 8px 10px;
-            margin-bottom: 12px;
-            border: 1px solid var(--bp-border);
-            border-radius: var(--bp-radius);
-            background: var(--bp-bg);
-            color: inherit;
-            font: inherit;
+        .BpPriority:focus {
+            outline: none;
+            border-color: var(--bp-primary);
+            box-shadow: 0 0 0 2px color-mix(in srgb, var(--bp-primary) 16%, transparent);
         }
 
+        .BpBotBody { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 16px; }
+        .BpPersonaInput { margin: 0; }
+
+        .BpTaskListHead { display: flex; align-items: center; gap: 6px; }
+        .BpListTitle { font-size: 12.5px; font-weight: 600; }
+        .BpListHint { margin-left: auto; font-size: 11.5px; color: var(--bp-muted); }
+
         .BpDrop {
-            min-height: 76px;
-            padding: 10px;
-            border: 2px dashed var(--bp-border);
-            border-radius: var(--bp-radius);
-            background: var(--bp-bg);
+            min-height: 64px;
+            padding: 0;
+            border: 1px dashed var(--bp-border-strong);
+            border-radius: 6px;
+            background: var(--bp-panel);
+            overflow: hidden;
             transition: border-color .12s, background .12s;
         }
 
-        .BpDrop.BpDropActive { border-color: var(--bp-primary); background: color-mix(in srgb, var(--bp-primary) 7%, transparent); }
-        .BpDropTasks { display: flex; flex-direction: column; gap: 8px; }
+        .BpDrop.BpDropActive { border-color: var(--bp-primary); background: color-mix(in srgb, var(--bp-primary) 6%, var(--bp-panel)); }
+        .BpDropTasks { display: flex; flex-direction: column; }
+        .BpDropTasks > .BpTaskWrap + .BpTaskWrap { border-top: 1px solid var(--bp-border); }
 
-        .BpDropEmpty { color: var(--bp-muted); font-size: 12.5px; padding: 4px 2px; }
+        .BpDropEmpty { padding: 18px 14px; text-align: center; color: var(--bp-muted); font-size: 12.5px; line-height: 1.6; }
         .BpInsert {
+            flex: none;
             height: 3px;
             border-radius: 3px;
             background: var(--bp-primary);
-            margin: -4px 0;
+            margin: 0 10px;
         }
 
         .BpTaskRemove {
@@ -303,22 +692,47 @@
             border-radius: var(--bp-radius);
         }
 
-        .BpTaskRemove:hover { color: var(--bp-danger); background: var(--bp-panel); }
+        .BpTaskRemove:hover { color: var(--bp-danger); background: var(--bp-bg); }
+
+        .BpEmptyBox { padding: 22px 14px; text-align: center; border: 1px dashed var(--bp-border-strong); border-radius: 6px; background: var(--bp-bg); font-size: 12.5px; }
 
         /* -- 运行记录 ------------------------------------------------------ */
-        .BpRuns { margin-top: 24px; }
+        .BpRuns { margin-top: 20px; }
 
-        .BpRunsBar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
-        .BpRunsBar .BpFieldInput { width: auto; min-width: 130px; padding: 5px 8px; }
-        .BpRunsPager { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
-        .BpRunsPager .BpButton { padding: 4px 10px; font-size: 12.5px; }
+        .BpRunsBar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 12px;
+        }
 
-        .BpTable { width: 100%; border-collapse: collapse; font-size: 13px; }
-        .BpTable th, .BpTable td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--bp-border); vertical-align: top; }
-        .BpTable th { color: var(--bp-muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
-        .BpTable td.BpErr { color: var(--bp-danger); word-break: break-word; max-width: 520px; }
+        .BpRunsFilters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .BpRunsFilters .BpFieldInput { width: auto; min-width: 140px; padding: 6px 9px; background: var(--bp-bg); }
+        .BpRunsTools { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 
-        .BpBadge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+        .BpTableWrap {
+            border: 1px solid var(--bp-border);
+            border-radius: 6px;
+            background: var(--bp-bg);
+            overflow-x: auto;
+        }
+
+        .BpTableWrap .BpEmpty { padding: 24px 14px; text-align: center; }
+
+        .BpTable { width: 100%; min-width: 820px; border-collapse: collapse; font-size: 13px; }
+        .BpTable th, .BpTable td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--bp-border); vertical-align: top; }
+        .BpTable tr:last-child td { border-bottom: 0; }
+        .BpTable th { color: var(--bp-muted); font-weight: 600; font-size: 12px; white-space: nowrap; background: var(--bp-panel); }
+        .BpTable tbody tr:hover { background: color-mix(in srgb, var(--bp-text) 3%, transparent); }
+        .BpTable td.BpErr { color: var(--bp-danger); word-break: break-word; max-width: 360px; }
+        .BpNowrap { white-space: nowrap; }
+
+        .BpRunsPager { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+        .BpPagerButtons { display: flex; gap: 6px; }
+
+        .BpBadge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
         .BpBadge--success { color: var(--bp-ok); background: color-mix(in srgb, var(--bp-ok) 14%, transparent); }
         .BpBadge--failed { color: var(--bp-danger); background: color-mix(in srgb, var(--bp-danger) 14%, transparent); }
         .BpBadge--pending, .BpBadge--running { color: #c08b1e; background: rgba(192, 139, 30, .14); }
@@ -342,10 +756,12 @@
             cursor: pointer;
         }
 
-        .BpButton:hover { border-color: var(--bp-primary); }
+        .BpButton:hover:not([disabled]) { border-color: var(--bp-primary); }
         .BpButton--primary { background: var(--bp-primary); border-color: var(--bp-primary); color: #fff; }
+        .BpButton--primary:hover:not([disabled]) { filter: brightness(1.06); }
         .BpButton--danger { color: var(--bp-danger); border-color: color-mix(in srgb, var(--bp-danger) 45%, transparent); }
         .BpButton--danger:hover { background: color-mix(in srgb, var(--bp-danger) 10%, transparent); }
+        .BpButton--sm { padding: 4px 10px; font-size: 12.5px; }
         .BpButton[disabled] { opacity: .55; cursor: not-allowed; }
 
         .BpToast {
@@ -362,7 +778,7 @@
             transform: translateY(8px);
             transition: opacity .18s, transform .18s;
             pointer-events: none;
-            z-index: 1000;
+            z-index: 1200;
         }
 
         .BpToast.BpToast--show { opacity: 1; transform: translateY(0); }
@@ -370,6 +786,55 @@
         .BpToast.BpToast--ok { background: var(--bp-ok); }
 
         .BpSaving { color: var(--bp-muted); font-size: 12px; }
+
+        /* -- 任务配置抽屉：承载任意复杂度的 schema -------------------------- */
+        .BpDrawerBackdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 20, 28, .34);
+            z-index: 1100;
+        }
+
+        .BpDrawer {
+            position: fixed;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            display: flex;
+            flex-direction: column;
+            width: min(560px, 100vw);
+            background: var(--bp-bg);
+            color: var(--bp-text);
+            border-left: 1px solid var(--bp-border);
+            box-shadow: -12px 0 32px rgba(0, 0, 0, .14);
+            z-index: 1101;
+        }
+
+        .BpDrawer[hidden], .BpDrawerBackdrop[hidden] { display: none; }
+
+        .BpDrawerHead {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 16px 20px 14px;
+            background: var(--bp-panel);
+            border-bottom: 1px solid var(--bp-border);
+        }
+
+        .BpDrawerTitleWrap { min-width: 0; }
+        .BpDrawerEyebrow { display: block; font-size: 11.5px; font-weight: 600; color: var(--bp-muted); }
+        .BpDrawerTitle { margin: 2px 0 0; font-size: 17px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+        .BpDrawerSub { margin: 3px 0 0; font-size: 12.5px; color: var(--bp-muted); overflow-wrap: anywhere; }
+        .BpDrawerBody { flex: 1; overflow-y: auto; padding: 18px 20px 24px; }
+        .BpDrawerBody .BpConfig { margin: 0; border: 0; background: transparent; }
+        .BpDrawerBody .BpConfigHead { display: none; }
+        .BpDrawerBody .BpConfigBody { padding: 0; }
+
+        @media (max-width: 560px) {
+            .BpDrawerHead { padding: 14px 16px 12px; }
+            .BpDrawerBody { padding: 14px 16px 20px; }
+        }
     </style>
 <div class="BpRoot">
 <div class="BpWrap">
@@ -377,117 +842,152 @@
         <div>
             <h1>机器人编排</h1>
             <p class="BpSub">
-                把「任务池」里的任务拖到机器人卡片上即启用；卡片内上下拖动调整顺序；拖回任务池或点 × 禁用。
-                「+」按钮提供免拖拽的等价操作，触摸屏与键盘同样可用。
-                任务池由已启用扩展注册，无需重启即实时出现在这里。
+                左侧是可用任务池，右侧是机器人列表。把任务拖到机器人卡片即可启用，拖动可调整执行顺序；
+                点任务右侧的「+」或机器人卡片内的「×」也能完成同样的操作。
             </p>
         </div>
     </header>
 
-    <div class="BpStatus">
-        <div class="BpStatusItem">
-            <span class="BpDot {{ $settings['tickEnabled'] ? 'BpDot--on' : 'BpDot--off' }}"></span>
-            <span>调度心跳</span>
-            <b>{{ $settings['tickEnabled'] ? '已启用' : '已停用' }}</b>
-        </div>
-        <div class="BpStatusItem">
-            <span>频率</span>
-            <b>{{ $settings['tickFrequency'] }}</b>
-        </div>
-        <div class="BpStatusItem">
-            <span>Bot 分组</span>
-            <b>{{ $settings['groupName'] ?: '自动创建中…' }}</b>
-        </div>
-        <div class="BpStatusItem">
-            <span>运行记录保留</span>
-            <b>{{ $settings['retentionDays'] }} 天</b>
-        </div>
-        <div class="BpStatusItem">
-            <span>卡死清扫阈值</span>
-            <b>{{ $settings['staleMinutes'] }} 分钟</b>
-        </div>
-        <div class="BpStatusItem">
-            <span>并发 / 吞吐</span>
-            <b>{{ $settings['concurrency'] }} 并发 · 每波 {{ $settings['batchSize'] }}</b>
-        </div>
-        <div class="BpStatusItem">
-            <span>忽略机器人自触发</span>
-            <b>{{ $settings['ignoreBotActors'] ? '是' : '否' }}</b>
-        </div>
-        <div class="BpStatusItem">
-            <span>近 24h 运行</span>
-            <b>{{ $stats['runs']['last24h']['total'] }} 次 · 成功 {{ $stats['runs']['last24h']['success'] }} · 失败 {{ $stats['runs']['last24h']['failed'] }}</b>
-        </div>
-        <div class="BpStatusItem">
-            <span>近 7 天成功率</span>
-            <b>{{ $stats['successRate7d'] !== null ? $stats['successRate7d'].'%' : '—' }}</b>
-        </div>
-    </div>
+    @php
+        $frequencyLabels = [
+            'minute' => '每分钟',
+            '5min' => '每 5 分钟',
+            '10min' => '每 10 分钟',
+            '15min' => '每 15 分钟',
+            '30min' => '每 30 分钟',
+            'hour' => '每小时',
+        ];
+        $frequencyLabel = $frequencyLabels[$settings['tickFrequency']] ?? $settings['tickFrequency'];
+        $statusLabels = [
+            'pending' => '待执行',
+            'running' => '执行中',
+            'success' => '成功',
+            'failed' => '失败',
+            'skipped' => '已跳过',
+        ];
+    @endphp
 
-    <div class="BpGrid">
-        <section class="BpPanel">
-            <h2>任务池 <span class="BpSummary" id="bp-pool-summary"></span></h2>
-            <p class="BpHint">
-                其他扩展通过 <code>BotTaskTypes</code> 注册的任务会自动出现在这里——
-                看到卡片就说明该扩展已成功加载。卡片右侧的「+」可免拖拽添加。
-            </p>
+    <section class="BpOverview" aria-label="运行概览">
+        <div class="BpStatGrid">
+            <div class="BpStat">
+                <span class="BpStatLabel">调度心跳</span>
+                <span class="BpStatValue">
+                    <span class="BpDot {{ $settings['tickEnabled'] ? 'BpDot--on' : 'BpDot--off' }}"></span>
+                    {{ $settings['tickEnabled'] ? '已启用' : '已停用' }}
+                </span>
+                <span class="BpStatSub">{{ $frequencyLabel }}检查一次到期任务</span>
+            </div>
+            <div class="BpStat">
+                <span class="BpStatLabel">并发执行</span>
+                <span class="BpStatValue">最多 {{ $settings['concurrency'] }} 个任务</span>
+                <span class="BpStatSub">同时运行，单任务超时 300 秒</span>
+            </div>
+            <div class="BpStat">
+                <span class="BpStatLabel">近 24 小时运行</span>
+                <span class="BpStatValue">{{ $stats['runs']['last24h']['total'] }} 次</span>
+                <span class="BpStatSub">成功 {{ $stats['runs']['last24h']['success'] }} · 失败 {{ $stats['runs']['last24h']['failed'] }}</span>
+            </div>
+            <div class="BpStat">
+                <span class="BpStatLabel">近 7 天成功率</span>
+                <span class="BpStatValue">{{ $stats['successRate7d'] !== null ? $stats['successRate7d'].'%' : '—' }}</span>
+                <span class="BpStatSub">{{ $stats['successRate7d'] !== null ? '按全部终态运行计算' : '暂无终态运行记录' }}</span>
+            </div>
+        </div>
+        <div class="BpMetaBar">
+            <span class="BpMetaItem">Bot 分组<b>{{ $settings['groupName'] ?: '自动创建中…' }}</b></span>
+            <span class="BpMetaItem">运行记录保留<b>{{ $settings['retentionDays'] }} 天</b></span>
+            <span class="BpMetaItem">卡死清扫阈值<b>{{ $settings['staleMinutes'] }} 分钟</b></span>
+            <span class="BpMetaItem">忽略机器人自触发<b>{{ $settings['ignoreBotActors'] ? '是' : '否' }}</b></span>
+        </div>
+    </section>
+
+    <div class="BpWorkspace">
+        <aside class="BpCard BpPoolPanel">
+            <div class="BpSectionHead">
+                <div class="BpSectionHeadText">
+                    <h2>任务池 <span class="BpCount" id="bp-pool-summary"></span></h2>
+                    <p class="BpHint">由已启用扩展注册的任务会实时出现在这里；看到卡片即表示该扩展已成功加载。</p>
+                </div>
+            </div>
             <div class="BpPoolList" id="bp-pool"></div>
-            <div class="BpEmpty" id="bp-pool-empty" hidden>暂无已注册任务。</div>
-        </section>
+            <div class="BpEmpty BpEmptyBox" id="bp-pool-empty" hidden>暂无已注册任务。</div>
+        </aside>
 
-        <section>
-            <div class="BpPanel" style="margin-bottom: 16px;">
-                <h2>机器人账号</h2>
-                <p class="BpHint">
-                    机器人必须是普通用户（管理员账号会被拒绝）。添加后自动加入 Bot 分组，无需手动建组；再按任务要求为该分组授予权限即可。
-                </p>
+        <section class="BpCard BpBotsPanel">
+            <div class="BpSectionHead">
+                <div class="BpSectionHeadText">
+                    <h2>机器人 <span class="BpCount" id="bp-bot-summary"></span></h2>
+                    <p class="BpHint">机器人必须是普通用户（管理员账号会被拒绝）。添加后自动加入 Bot 分组，无需手动建组。</p>
+                </div>
                 <div class="BpAddRow">
-                    <input id="bp-add-user" type="number" min="1" placeholder="用户 ID">
-                    <button class="BpButton BpButton--primary" id="bp-add-btn">添加机器人</button>
+                    <input id="bp-add-user" type="number" min="1" placeholder="用户 ID" aria-label="机器人用户 ID">
+                    <button class="BpButton BpButton--primary" id="bp-add-btn" type="button">添加机器人</button>
                     <span class="BpSaving" id="bp-saving"></span>
                 </div>
             </div>
-
-            <div id="bp-bots"></div>
-            <div class="BpEmpty" id="bp-bots-empty" hidden>还没有机器人账号，先在上方输入用户 ID 添加。</div>
+            <div class="BpBotList" id="bp-bots"></div>
+            <div class="BpEmpty BpEmptyBox" id="bp-bots-empty" hidden>还没有机器人账号，在上方输入用户 ID 添加即可。</div>
         </section>
     </div>
 
-    <section class="BpPanel BpRuns">
-        <h2>运行记录</h2>
-        <p class="BpHint">由队列 worker 实际执行的结果，失败原因直读；可按任务 / 状态 / 机器人筛选翻页。「运行」按钮入队后会自动刷新。</p>
-        <div class="BpRunsBar">
-            <select id="bp-run-task" class="BpFieldInput">
-                <option value="">全部任务</option>
-                @foreach ($tasks as $task)
-                    <option value="{{ $task['key'] }}">{{ $task['label'] }}（{{ $task['key'] }}）</option>
-                @endforeach
-            </select>
-            <select id="bp-run-status" class="BpFieldInput">
-                <option value="">全部状态</option>
-                @foreach (\Lcoy\BotPlatform\Run\TaskRun::STATUSES as $status)
-                    <option value="{{ $status }}">{{ $status }}</option>
-                @endforeach
-            </select>
-            <select id="bp-run-bot" class="BpFieldInput">
-                <option value="">全部机器人</option>
-                @foreach ($accounts as $account)
-                    <option value="{{ $account['userId'] }}">{{ $account['username'] }} #{{ $account['userId'] }}</option>
-                @endforeach
-            </select>
-            <button class="BpButton" id="bp-run-refresh" type="button">刷新</button>
-            <span class="BpSaving" id="bp-run-meta"></span>
+    <section class="BpCard BpRuns">
+        <div class="BpSectionHead">
+            <div class="BpSectionHeadText">
+                <h2>运行记录</h2>
+                <p class="BpHint">由队列 worker 实际执行的结果，失败原因直接显示；可按任务、状态、机器人筛选翻页。</p>
+            </div>
         </div>
-        <div id="bp-run-host">
+        <div class="BpRunsBar">
+            <div class="BpRunsFilters">
+                <select id="bp-run-task" class="BpFieldInput" aria-label="按任务筛选">
+                    <option value="">全部任务</option>
+                    @foreach ($tasks as $task)
+                        <option value="{{ $task['key'] }}">{{ $task['label'] }}（{{ $task['key'] }}）</option>
+                    @endforeach
+                </select>
+                <select id="bp-run-status" class="BpFieldInput" aria-label="按状态筛选">
+                    <option value="">全部状态</option>
+                    @foreach (\Lcoy\BotPlatform\Run\TaskRun::STATUSES as $status)
+                        <option value="{{ $status }}">{{ $statusLabels[$status] ?? $status }}</option>
+                    @endforeach
+                </select>
+                <select id="bp-run-bot" class="BpFieldInput" aria-label="按机器人筛选">
+                    <option value="">全部机器人</option>
+                    @foreach ($accounts as $account)
+                        <option value="{{ $account['userId'] }}">{{ $account['username'] }} #{{ $account['userId'] }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="BpRunsTools">
+                <span class="BpSaving" id="bp-run-meta"></span>
+                <button class="BpButton" id="bp-run-refresh" type="button">刷新</button>
+            </div>
+        </div>
+        <div class="BpTableWrap" id="bp-run-host">
             <div class="BpEmpty">加载中…</div>
         </div>
         <div class="BpRunsPager" id="bp-run-pager" hidden>
-            <button class="BpButton" id="bp-run-prev" type="button">上一页</button>
             <span id="bp-run-page" class="BpSaving"></span>
-            <button class="BpButton" id="bp-run-next" type="button">下一页</button>
+            <div class="BpPagerButtons">
+                <button class="BpButton BpButton--sm" id="bp-run-prev" type="button">上一页</button>
+                <button class="BpButton BpButton--sm" id="bp-run-next" type="button">下一页</button>
+            </div>
         </div>
     </section>
 </div>
+
+<div class="BpDrawerBackdrop" id="bp-drawer-backdrop" hidden></div>
+<aside class="BpDrawer" id="bp-drawer" hidden aria-hidden="true" aria-labelledby="bp-drawer-title">
+    <div class="BpDrawerHead">
+        <div class="BpDrawerTitleWrap">
+            <span class="BpDrawerEyebrow">机器人任务配置</span>
+            <h3 class="BpDrawerTitle" id="bp-drawer-title"></h3>
+            <p class="BpDrawerSub" id="bp-drawer-sub"></p>
+        </div>
+        <button class="BpTaskRemove" id="bp-drawer-close" type="button" title="关闭配置" aria-label="关闭配置">×</button>
+    </div>
+    <div class="BpDrawerBody" id="bp-drawer-body"></div>
+</aside>
 
 <div class="BpToast" id="bp-toast"></div>
 
@@ -495,6 +995,7 @@
     window.__BP__ = {
         csrf: @json($csrfToken),
         tasks: @json($tasks),
+        tags: @json($tags ?? []),
         accounts: @json($accounts),
         endpoint: @json($panelEndpoint),
         runEndpoint: @json($runEndpoint),
@@ -514,7 +1015,7 @@
                     isEnabled: a.isEnabled,
                     priority: a.priority || 50,
                     persona: a.persona,
-                    tasks: a.tasks.map(function (t) { return { key: t.key, config: t.config || {} }; })
+                    tasks: a.tasks.map(function (t) { return { key: t.key, config: normalizeConfig(t.config) }; })
                 };
             })
         };
@@ -522,11 +1023,16 @@
         var taskMap = {};
         BP.tasks.forEach(function (t) { taskMap[t.key] = t; });
 
+        // 论坛标签（由服务端按需读取）：id / slug / 名称索引，供标签选择器使用。
+        var tags = Array.isArray(BP.tags) ? BP.tags : [];
+        var tagById = {};
+        var tagByRef = {};
+        var tagDrag = null;      // { kind: 'tag', tag } | { kind: 'chip', key }
+
         var drag = null;         // { key, fromUserId }
         var saveTimers = {};
-        // 任务配置面板的展开状态：`<userId>|<taskKey>` -> bool。
-        // 每次重渲染都会重建 DOM，展开态必须存在状态里才不会自己收起。
-        var expanded = {};
+        // 当前打开的任务配置抽屉：{ account, task } | null。
+        var configDrawer = null;
         // 「+」点击添加时的目标任务 key（null 表示没有展开选择器）。
         var pickerKey = null;
 
@@ -640,7 +1146,7 @@
 
             elSum.textContent = BP.tasks.length === 0
                 ? ''
-                : '已加载 ' + BP.tasks.length + ' 个任务 · 来自 ' + extCount + ' 个扩展';
+                : '加载 ' + BP.tasks.length + ' 个任务 · ' + extCount + ' 个扩展';
         }
 
         // -- 渲染 ---------------------------------------------------------
@@ -706,7 +1212,7 @@
             box.appendChild(el('span', 'BpPickerTitle', '添加到：'));
 
             if (state.accounts.length === 0) {
-                box.appendChild(el('span', 'BpPickerEmpty', '还没有机器人账号，先在上方添加。'));
+                box.appendChild(el('span', 'BpPickerEmpty', '还没有机器人账号，先在右侧机器人面板添加。'));
                 return box;
             }
 
@@ -738,21 +1244,59 @@
                 host.appendChild(renderBot(account));
             });
 
+            var summary = document.getElementById('bp-bot-summary');
+            if (summary) {
+                var enabled = state.accounts.filter(function (a) { return a.isEnabled; }).length;
+                summary.textContent = state.accounts.length > 0
+                    ? state.accounts.length + ' 个 · 启用 ' + enabled
+                    : '';
+            }
+
             document.getElementById('bp-bots-empty').hidden = state.accounts.length > 0;
         }
 
         function renderBot(account) {
-            var card = el('article', 'BpBot');
+            var card = el('article', 'BpBot' + (account.isEnabled ? '' : ' BpBot--off'));
 
-            // 头部：名称 / 启停 / 移除
+            // 头部：身份信息 / 权重 / 启停 / 移除
             var head = el('div', 'BpBotHead');
-            var name = el('span', 'BpBotName', account.username);
+
+            var identity = el('div', 'BpBotId');
+            identity.appendChild(el(
+                'span',
+                'BpBotAvatar',
+                account.username ? account.username.charAt(0).toUpperCase() : '?'
+            ));
+
+            var idText = el('div', 'BpBotIdText');
+            var name = el('div', 'BpBotName', account.username);
             name.appendChild(el('small', '', '#' + account.userId));
 
-            var spacer = el('span', 'BpSpacer');
+            var sub = el('div', 'BpBotSub');
+            var statusTag = el(
+                'span',
+                'BpTag ' + (account.isEnabled ? 'BpTag--on' : 'BpTag--off'),
+                account.isEnabled ? '已启用' : '已停用'
+            );
+            sub.appendChild(statusTag);
+            var customCount = customConfigCount(account);
+            sub.appendChild(el(
+                'span',
+                '',
+                account.tasks.length + ' 个任务' + (customCount > 0 ? ' · ' + customCount + ' 个已配置' : '')
+            ));
+
+            idText.appendChild(name);
+            idText.appendChild(sub);
+            identity.appendChild(idText);
+
+            var controls = el('div', 'BpBotControls');
 
             // 调度权重 1..100：Drain 每波按此降序领取运行，权重大者
             // 优先占用并发槽位，同权重保持触发顺序。
+            var priorityField = el('label', 'BpWeightField');
+            priorityField.appendChild(el('span', 'BpControlLabel', '权重'));
+
             var priority = document.createElement('input');
             priority.type = 'number';
             priority.min = '1';
@@ -777,6 +1321,7 @@
                         toast('保存失败：' + err.message, 'error');
                     });
             });
+            priorityField.appendChild(priority);
 
             var switchLabel = el('label', 'BpSwitch');
             var toggle = document.createElement('input');
@@ -787,6 +1332,8 @@
                 post({ action: 'toggle', userId: account.userId, isEnabled: next })
                     .then(function () {
                         account.isEnabled = next;
+                        statusTag.className = 'BpTag ' + (next ? 'BpTag--on' : 'BpTag--off');
+                        statusTag.textContent = next ? '已启用' : '已停用';
                         toast(next ? '已启用该机器人' : '已停用该机器人', 'ok');
                     })
                     .catch(function (err) {
@@ -797,7 +1344,7 @@
             switchLabel.appendChild(toggle);
             switchLabel.appendChild(document.createTextNode('启用'));
 
-            var remove = el('button', 'BpButton BpButton--danger', '移除');
+            var remove = el('button', 'BpButton BpButton--danger BpButton--sm', '移除');
             remove.type = 'button';
             remove.addEventListener('click', function () {
                 if (!confirm('确定移除机器人「' + account.username + '」？\n只删除平台接管声明，不会删除该用户。')) return;
@@ -811,19 +1358,23 @@
                     });
             });
 
-            head.appendChild(name);
-            head.appendChild(priority);
-            head.appendChild(spacer);
-            head.appendChild(switchLabel);
-            head.appendChild(remove);
+            controls.appendChild(priorityField);
+            controls.appendChild(switchLabel);
+            controls.appendChild(remove);
 
-            // 主体：人格 + 拖放区
+            head.appendChild(identity);
+            head.appendChild(controls);
+
+            // 主体：人格 / 已启用任务列表
             var body = el('div', 'BpBotBody');
 
+            var personaField = el('label', 'BpField');
+            personaField.appendChild(el('span', 'BpFieldLabel', '人格 / 备注'));
+
             var persona = document.createElement('input');
-            persona.className = 'BpPersonaInput';
+            persona.className = 'BpFieldInput BpPersonaInput';
             persona.type = 'text';
-            persona.placeholder = '人格 / 备注（任务可读取，可为空）';
+            persona.placeholder = '任务可读取该说明，可为空';
             persona.value = account.persona || '';
             persona.addEventListener('change', function () {
                 var value = persona.value;
@@ -834,6 +1385,12 @@
                     })
                     .catch(function (err) { toast('保存失败：' + err.message, 'error'); });
             });
+            personaField.appendChild(persona);
+
+            var listHead = el('div', 'BpTaskListHead');
+            listHead.appendChild(el('span', 'BpListTitle', '已启用任务'));
+            listHead.appendChild(el('span', 'BpCount', String(account.tasks.length)));
+            listHead.appendChild(el('span', 'BpListHint', '拖动可调整顺序'));
 
             var drop = el('div', 'BpDrop');
             drop.dataset.userId = String(account.userId);
@@ -841,7 +1398,7 @@
             var list = el('div', 'BpDropTasks');
 
             if (account.tasks.length === 0) {
-                list.appendChild(el('div', 'BpDropEmpty', '把任务从左侧拖到这里即启用'));
+                list.appendChild(el('div', 'BpDropEmpty', '还没有启用任务：从左侧把任务拖到这里，或点任务右侧的「+」添加。'));
             }
 
             account.tasks.forEach(function (task, index) {
@@ -888,7 +1445,8 @@
                 }
             });
 
-            body.appendChild(persona);
+            body.appendChild(personaField);
+            body.appendChild(listHead);
             body.appendChild(drop);
 
             card.appendChild(head);
@@ -899,7 +1457,6 @@
 
         function renderAssigned(account, task, index) {
             var def = taskMap[task.key];
-            var openKey = account.userId + '|' + task.key;
 
             var wrap = el('div', 'BpTaskWrap');
 
@@ -908,7 +1465,19 @@
             card.dataset.key = task.key;
 
             var body = el('div', 'BpTaskBody');
-            body.appendChild(el('span', 'BpTaskName', def ? def.label : task.key + '（未注册）'));
+            var nameRow = el('div', 'BpTaskNameRow');
+            nameRow.appendChild(el('span', 'BpTaskName', def ? def.label : task.key + '（未注册）'));
+
+            if (def && hasSchema(def)) {
+                var configured = hasCustomConfig(task);
+                nameRow.appendChild(el(
+                    'span',
+                    'BpTaskConfigState' + (configured ? ' BpTaskConfigState--set' : ''),
+                    configured ? '已配置' : '默认'
+                ));
+            }
+
+            body.appendChild(nameRow);
             body.appendChild(el('span', 'BpTaskMeta', def ? (taskMeta(def) || '无调度声明') : '提供该任务的扩展可能已被禁用或移除'));
             body.appendChild(el('span', 'BpTaskSource', def ? '来自 ' + taskSource(def) : '来源未知'));
 
@@ -926,15 +1495,14 @@
                 actions.appendChild(runBtn);
             }
 
-            // 配置：仅当任务声明了 configSchema 时才出现。
+            // 配置：仅当任务声明了 configSchema 时才出现；复杂表单进抽屉承载。
             if (def && hasSchema(def)) {
-                var configBtn = el('button', 'BpTaskAction', expanded[openKey] ? '收起' : '配置');
+                var configBtn = el('button', 'BpTaskAction', '配置');
                 configBtn.type = 'button';
                 configBtn.title = '编辑该机器人的任务配置';
                 configBtn.addEventListener('click', function (ev) {
                     ev.stopPropagation();
-                    expanded[openKey] = !expanded[openKey];
-                    renderBots();
+                    openConfigDrawer(account, task);
                 });
                 actions.appendChild(configBtn);
             }
@@ -948,6 +1516,7 @@
             });
             actions.appendChild(remove);
 
+            card.appendChild(el('span', 'BpOrder', String(index + 1)));
             card.appendChild(body);
             card.appendChild(actions);
 
@@ -964,83 +1533,685 @@
 
             wrap.appendChild(card);
 
-            if (def && hasSchema(def) && expanded[openKey]) {
-                wrap.appendChild(renderConfigForm(account, task, def));
-            }
-
             return wrap;
         }
+
+        // -- 任务配置抽屉 ----------------------------------------------------
+
+        /** 该机器人的这个任务是否已有自定义配置值（未改动过 schema 默认值不算）。 */
+        function hasCustomConfig(task) {
+            var cfg = normalizeConfig(task.config);
+            return Object.keys(cfg).some(function (key) {
+                var value = cfg[key];
+                return value !== undefined && value !== null && value !== '';
+            });
+        }
+
+        function customConfigCount(account) {
+            return account.tasks.filter(function (task) {
+                var def = taskMap[task.key];
+                return !!(def && hasSchema(def) && hasCustomConfig(task));
+            }).length;
+        }
+
+        function openConfigDrawer(account, task) {
+            var def = taskMap[task.key];
+            if (!def || !hasSchema(def)) return;
+
+            var drawer = document.getElementById('bp-drawer');
+            var backdrop = document.getElementById('bp-drawer-backdrop');
+            var title = document.getElementById('bp-drawer-title');
+            var sub = document.getElementById('bp-drawer-sub');
+            var body = document.getElementById('bp-drawer-body');
+            if (!drawer || !backdrop || !title || !sub || !body) return;
+
+            configDrawer = { account: account, task: task };
+
+            title.textContent = def.label || task.key;
+            sub.textContent = account.username + ' #' + account.userId + ' · 修改后自动保存';
+
+            body.innerHTML = '';
+            body.appendChild(renderConfigForm(account, task, def));
+
+            backdrop.hidden = false;
+            drawer.hidden = false;
+            drawer.setAttribute('aria-hidden', 'false');
+
+            var closeBtn = document.getElementById('bp-drawer-close');
+            if (closeBtn) closeBtn.focus();
+        }
+
+        function closeConfigDrawer() {
+            var drawer = document.getElementById('bp-drawer');
+            var backdrop = document.getElementById('bp-drawer-backdrop');
+            if (!drawer || drawer.hidden) return;
+
+            // 输入框的 change 事件在失焦时触发；先 blur 再保存，避免最后一次编辑丢失。
+            var active = document.activeElement;
+            if (active && drawer.contains(active) && typeof active.blur === 'function') active.blur();
+
+            drawer.hidden = true;
+            drawer.setAttribute('aria-hidden', 'true');
+            backdrop.hidden = true;
+
+            var closing = configDrawer;
+            configDrawer = null;
+
+            if (closing) {
+                // 配置修改走 180ms 防抖；关闭时立即落库并刷新卡片上的「已配置」标记。
+                flushSave(closing.account).then(function () {
+                    if (!configDrawer) renderBots();
+                }).catch(function () {});
+            }
+        }
+
+        (function bindConfigDrawer() {
+            var closeBtn = document.getElementById('bp-drawer-close');
+            var backdrop = document.getElementById('bp-drawer-backdrop');
+
+            if (closeBtn) closeBtn.addEventListener('click', closeConfigDrawer);
+            if (backdrop) backdrop.addEventListener('click', closeConfigDrawer);
+            document.addEventListener('keydown', function (ev) {
+                if (ev.key === 'Escape' && configDrawer) closeConfigDrawer();
+            });
+        })();
+
+        // -- 标签索引与工具 --------------------------------------------------
+
+        /** 服务端空配置会被 JSON 序列化成 []：统一归一为对象，避免字段写到数组上后保存丢失。 */
+        function normalizeConfig(cfg) {
+            return cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {};
+        }
+
+        /** 建立标签索引：ID、slug、去前缀 slug、名称都能反查到标签。 */
+        function buildTagIndex() {
+            tagById = {};
+            tagByRef = {};
+
+            tags.forEach(function (tag) {
+                var id = String(tag.id);
+                tagById[id] = tag;
+
+                if (!tagByRef[id]) tagByRef[id] = tag;
+
+                if (tag.slug) {
+                    var slug = String(tag.slug);
+
+                    if (!tagByRef[slug]) tagByRef[slug] = tag;
+
+                    // Flarum 2 的 slug 形如 "3-general"：同时兼容只写后半段。
+                    var dash = slug.indexOf('-');
+                    if (dash > 0) {
+                        var plain = slug.slice(dash + 1);
+                        if (plain && !tagByRef[plain]) tagByRef[plain] = tag;
+                    }
+                }
+
+                if (tag.name && !tagByRef[tag.name]) tagByRef[tag.name] = tag;
+            });
+        }
+
+        function tagParents(tag) {
+            var chain = [];
+            var cursor = tag;
+            var guard = 0;
+
+            while (cursor && cursor.parentId && tagById[String(cursor.parentId)] && guard < 20) {
+                cursor = tagById[String(cursor.parentId)];
+                chain.unshift(cursor);
+                guard += 1;
+            }
+
+            return chain;
+        }
+
+        function tagMeta(tag) {
+            var bits = [];
+
+            if (tag.slug) bits.push('#' + tag.slug);
+
+            var parents = tagParents(tag).map(function (parent) { return parent.name; });
+            if (parents.length) bits.push(parents.join(' / '));
+
+            return bits.join(' · ');
+        }
+
+        function tagFlags(tag) {
+            var flags = [];
+            if (tag.isHidden) flags.push('隐藏');
+            if (tag.isRestricted) flags.push('受限');
+
+            return flags;
+        }
+
+        /** 搜索标签：名称包含关键词，或 slug 的某一段以关键词开头（避免子串误伤）。 */
+        function tagMatchesSearch(tag, keyword) {
+            if (!keyword) return true;
+
+            if (String(tag.name || '').toLowerCase().indexOf(keyword) !== -1) return true;
+
+            var slug = String(tag.slug || '').toLowerCase();
+            if (!slug) return false;
+
+            return slug.split(/[-_/\s]+/).some(function (part) {
+                var plain = part.replace(/^\d+/, '');
+
+                return part.indexOf(keyword) === 0 || (plain !== '' && plain.indexOf(keyword) === 0);
+            });
+        }
+
+        /** 配置值兼容旧格式：逗号分隔字符串，或数组。 */
+        function rawTagTokens(value) {
+            var list = Array.isArray(value) ? value : String(value == null ? '' : value).split(',');
+
+            return list
+                .map(function (v) { return String(v == null ? '' : v).trim(); })
+                .filter(Boolean);
+        }
+
+        /** 按 ID / slug / 名称解析配置里保存的历史值。 */
+        function resolveTagToken(token) {
+            return tagByRef[token] || tagById[token] || null;
+        }
+
+        // -- 任务配置表单 ----------------------------------------------------
 
         /**
          * 按任务的 getConfigSchema() 生成配置表单。
          *
-         * 支持 string / number / boolean / select（带 options）/ textarea；
-         * 未声明的字段不会出现，因此扩展升级 schema 后界面自动跟随。
+         * 字段声明：label（短标题，缺省回退 description / 字段名）、
+         * description（说明文案）、required（星号提示）、type（string /
+         * number / boolean / select（带 options）/ textarea / tag / tags）。
+         * tag 与 tags 使用读取自论坛的标签选择器，无需手填 slug 或 ID。
          */
         function renderConfigForm(account, task, def) {
-            var wrap = el('div', 'BpConfig');
             var schema = def.schema || {};
-            task.config = task.config || {};
+            task.config = normalizeConfig(task.config);
+
+            var wrap = el('section', 'BpConfig');
+
+            var head = el('div', 'BpConfigHead');
+            var title = el('div', 'BpConfigTitle', '任务配置');
+            title.appendChild(el('span', '', def.label));
+            head.appendChild(title);
+            head.appendChild(el('span', 'BpConfigState', '修改后自动保存'));
+            wrap.appendChild(head);
+
+            var body = el('div', 'BpConfigBody');
 
             Object.keys(schema).forEach(function (name) {
                 var field = schema[name] || {};
                 var type = field.type || 'string';
+                // 兼容旧 schema：没有 label 时把 description 当标题，不重复展示说明。
+                var labelText = field.label || field.description || name;
+                var helpText = field.label && field.description ? field.description : '';
 
-                var row = el('label', 'BpField');
-                var label = el('span', 'BpFieldLabel', (field.description || name) + (field.required ? ' *' : ''));
-                row.appendChild(label);
+                body.appendChild(renderField(account, task, name, field, type, labelText, helpText));
+            });
 
-                var input;
+            wrap.appendChild(body);
 
-                if (type === 'boolean') {
-                    input = document.createElement('input');
-                    input.type = 'checkbox';
-                    // 未显式保存过时按 schema 的 default 展示，别把默认 true 画成未勾选。
-                    input.checked = task.config[name] != null ? !!task.config[name] : !!field.default;
-                } else if (type === 'number') {
-                    input = document.createElement('input');
-                    input.type = 'number';
-                    input.value = task.config[name] != null ? task.config[name] : (field.default != null ? field.default : '');
-                } else if (field.options && typeof field.options === 'object') {
-                    input = document.createElement('select');
-                    Object.keys(field.options).forEach(function (optValue) {
-                        var opt = document.createElement('option');
-                        opt.value = optValue;
-                        opt.textContent = field.options[optValue];
-                        input.appendChild(opt);
-                    });
-                    input.value = task.config[name] != null ? task.config[name] : (field.default != null ? field.default : '');
-                } else if (type === 'textarea') {
-                    input = document.createElement('textarea');
-                    input.rows = 3;
-                    input.value = task.config[name] != null ? task.config[name] : (field.default != null ? field.default : '');
-                } else {
-                    input = document.createElement('input');
-                    input.type = 'text';
-                    input.value = task.config[name] != null ? task.config[name] : (field.default != null ? field.default : '');
-                    input.placeholder = field.default != null ? String(field.default) : '';
-                }
+            return wrap;
+        }
 
-                input.className = 'BpFieldInput';
-                input.addEventListener('change', function () {
-                    task.config[name] = type === 'boolean'
-                        ? input.checked
-                        : (type === 'number' ? (input.value === '' ? null : Number(input.value)) : input.value);
+        function renderField(account, task, name, field, type, labelText, helpText) {
+            if (type === 'boolean') {
+                var checkRow = el('label', 'BpCheckRow');
 
+                var check = document.createElement('input');
+                check.type = 'checkbox';
+                // 未显式保存过时按 schema 的 default 展示，别把默认 true 画成未勾选。
+                check.checked = task.config[name] != null ? !!task.config[name] : !!field.default;
+                check.addEventListener('change', function () {
+                    task.config[name] = check.checked;
                     persist(account);
                 });
 
-                row.appendChild(input);
-                wrap.appendChild(row);
+                var checkText = el('span', 'BpCheckText');
+                var checkTitle = el('span', 'BpFieldLabel', labelText);
+                if (field.required) checkTitle.appendChild(el('span', 'BpFieldReq', ' *'));
+                checkText.appendChild(checkTitle);
+                if (helpText) checkText.appendChild(el('span', 'BpFieldHelp', helpText));
+
+                checkRow.appendChild(check);
+                checkRow.appendChild(checkText);
+
+                return checkRow;
+            }
+
+            var fieldWrap = el('div', 'BpField');
+
+            var fieldHead = el('div', 'BpFieldHead');
+            var label = el('span', 'BpFieldLabel', labelText);
+            if (field.required) label.appendChild(el('span', 'BpFieldReq', ' *'));
+            fieldHead.appendChild(label);
+            fieldWrap.appendChild(fieldHead);
+
+            if (helpText) fieldWrap.appendChild(el('p', 'BpFieldHelp', helpText));
+
+            if (type === 'tag' || type === 'tags') {
+                fieldWrap.appendChild(renderTagPicker(account, task, name, field, type === 'tags'));
+
+                return fieldWrap;
+            }
+
+            var input;
+
+            if (type === 'number') {
+                input = document.createElement('input');
+                input.type = 'number';
+                input.value = task.config[name] != null ? task.config[name] : (field.default != null ? field.default : '');
+            } else if (field.options && typeof field.options === 'object') {
+                input = document.createElement('select');
+                Object.keys(field.options).forEach(function (optValue) {
+                    var opt = document.createElement('option');
+                    opt.value = optValue;
+                    opt.textContent = field.options[optValue];
+                    input.appendChild(opt);
+                });
+                input.value = task.config[name] != null ? task.config[name] : (field.default != null ? field.default : '');
+            } else if (type === 'textarea') {
+                input = document.createElement('textarea');
+                input.rows = 3;
+                input.value = task.config[name] != null ? task.config[name] : (field.default != null ? field.default : '');
+            } else {
+                input = document.createElement('input');
+                input.type = 'text';
+                input.value = task.config[name] != null ? task.config[name] : (field.default != null ? field.default : '');
+                input.placeholder = field.placeholder != null
+                    ? String(field.placeholder)
+                    : (field.default != null ? String(field.default) : '');
+            }
+
+            input.className = 'BpFieldInput';
+            input.setAttribute('aria-label', labelText);
+            input.addEventListener('change', function () {
+                task.config[name] = type === 'number'
+                    ? (input.value === '' ? null : Number(input.value))
+                    : input.value;
+
+                persist(account);
             });
 
-            return wrap;
+            fieldWrap.appendChild(input);
+
+            return fieldWrap;
+        }
+
+        /**
+         * 标签选择器：左侧读取自论坛的标签列表（支持搜索），右侧为已选区。
+         * 支持点击增删与 HTML5 拖入；多选时可在已选区拖动调整顺序。
+         * 保存格式保持兼容：单选存标签 ID，多选存英文逗号分隔的标签 ID 列表。
+         * 历史配置里无法匹配的旧值保留为警告项，由管理员决定是否移除。
+         */
+        function renderTagPicker(account, task, name, field, multiple) {
+            var rawValue = task.config[name] != null ? task.config[name] : field.default;
+            var selected = [];
+            var seen = {};
+
+            function entryKey(item) {
+                return item.tag ? 'id:' + item.tag.id : 'raw:' + item.raw;
+            }
+
+            rawTagTokens(rawValue).forEach(function (token) {
+                var tag = resolveTagToken(token);
+                var item = tag ? { tag: tag, raw: '' } : { tag: null, raw: token };
+                var key = entryKey(item);
+
+                if (seen[key]) return;
+                seen[key] = true;
+                selected.push(item);
+            });
+
+            var searchText = '';
+
+            var picker = el('div', 'BpTagPicker');
+
+            // 左侧：论坛标签列表（点击选择 / 拖拽来源）
+            var pool = el('div', 'BpTagPane');
+            var poolHead = el('div', 'BpTagPaneHead');
+            poolHead.appendChild(el('span', 'BpTagPaneTitle', '论坛标签'));
+            var poolCount = el('span', 'BpTagCount', String(tags.length));
+            poolHead.appendChild(poolCount);
+
+            if (tags.length > 0) {
+                var search = document.createElement('input');
+                search.type = 'search';
+                search.className = 'BpTagSearch';
+                search.placeholder = '搜索标签';
+                search.setAttribute('aria-label', '搜索标签');
+                search.addEventListener('input', function () {
+                    searchText = search.value.trim().toLowerCase();
+                    renderPool();
+                    // 过滤条件变化后回到列表顶部，避免停留在旧滚动位置裁掉第一个匹配项。
+                    poolList.scrollTop = 0;
+                });
+                poolHead.appendChild(search);
+            }
+
+            var poolList = el('div', 'BpTagList');
+            pool.appendChild(poolHead);
+            pool.appendChild(poolList);
+
+            // 右侧：已选标签（拖入区）
+            var chosen = el('div', 'BpTagPane');
+            var chosenHead = el('div', 'BpTagPaneHead');
+            chosenHead.appendChild(el('span', 'BpTagPaneTitle', multiple ? '已选标签' : '已选目标标签'));
+            var chosenCount = el('span', 'BpTagCount', '0');
+            chosenHead.appendChild(chosenCount);
+            chosen.appendChild(chosenHead);
+
+            var drop = el('div', 'BpTagDrop');
+            chosen.appendChild(drop);
+
+            picker.appendChild(pool);
+            picker.appendChild(chosen);
+
+            function isChosen(tag) {
+                return selected.some(function (item) {
+                    return item.tag && String(item.tag.id) === String(tag.id);
+                });
+            }
+
+            function serialize() {
+                return selected.map(function (item) {
+                    return item.tag ? String(item.tag.id) : item.raw;
+                }).join(',');
+            }
+
+            function commit() {
+                task.config[name] = serialize();
+                persist(account);
+            }
+
+            function refresh() {
+                renderPool();
+                renderChosen();
+            }
+
+            function clickOption(tag) {
+                if (!multiple) {
+                    if (selected.length === 1 && selected[0].tag && String(selected[0].tag.id) === String(tag.id)) return;
+                    selected = [{ tag: tag, raw: '' }];
+                } else if (isChosen(tag)) {
+                    selected = selected.filter(function (item) {
+                        return !(item.tag && String(item.tag.id) === String(tag.id));
+                    });
+                } else {
+                    selected.push({ tag: tag, raw: '' });
+                }
+
+                refresh();
+                commit();
+            }
+
+            function dropTagAt(tag, index) {
+                var at = Math.max(0, Math.min(index == null ? selected.length : index, selected.length));
+
+                if (!multiple) {
+                    if (selected.length === 1 && selected[0].tag && String(selected[0].tag.id) === String(tag.id)) return;
+                    selected = [{ tag: tag, raw: '' }];
+                } else {
+                    var existing = -1;
+                    selected.forEach(function (item, i) {
+                        if (item.tag && String(item.tag.id) === String(tag.id)) existing = i;
+                    });
+
+                    if (existing >= 0) {
+                        var moved = selected.splice(existing, 1)[0];
+                        if (at > existing) at -= 1;
+                        selected.splice(Math.min(at, selected.length), 0, moved);
+                    } else {
+                        selected.splice(at, 0, { tag: tag, raw: '' });
+                    }
+                }
+
+                refresh();
+                commit();
+            }
+
+            function moveChip(key, index) {
+                var from = -1;
+                selected.forEach(function (item, i) { if (entryKey(item) === key) from = i; });
+                if (from < 0) return;
+
+                var item = selected.splice(from, 1)[0];
+                var at = Math.max(0, Math.min(index, selected.length));
+
+                if (at > from) at -= 1;
+
+                selected.splice(Math.min(at, selected.length), 0, item);
+
+                // 拖动后清掉可能残留的插入指示线。
+                clearTagDropState();
+                refresh();
+                commit();
+            }
+
+            function removeEntry(key) {
+                selected = selected.filter(function (item) { return entryKey(item) !== key; });
+                refresh();
+                commit();
+            }
+
+            function renderPool() {
+                poolList.innerHTML = '';
+
+                if (tags.length === 0) {
+                    poolCount.textContent = '0';
+                    poolList.appendChild(el('div', 'BpTagEmpty', '未读取到论坛标签（flarum/tags 未启用，或站点还没有标签）。'));
+
+                    return;
+                }
+
+                var matched = tags.filter(function (tag) {
+                    return tagMatchesSearch(tag, searchText);
+                });
+
+                poolCount.textContent = matched.length === tags.length
+                    ? String(tags.length)
+                    : matched.length + '/' + tags.length;
+
+                if (matched.length === 0) {
+                    poolList.appendChild(el('div', 'BpTagEmpty', '没有匹配「' + searchText + '」的标签。'));
+
+                    return;
+                }
+
+                matched.forEach(function (tag) {
+                    var chosenNow = isChosen(tag);
+                    // 用 div 而非 button：部分浏览器对原生表单控件禁用拖拽，div 才能稳定触发 dragstart。
+                    var option = el('div', 'BpTagOption' + (chosenNow ? ' is-selected' : ''));
+                    option.setAttribute('role', 'button');
+                    option.tabIndex = 0;
+                    option.draggable = true;
+                    option.title = multiple
+                        ? (chosenNow ? '点击取消选择，或拖到已选区域调整顺序' : '点击选择，或拖到已选区域')
+                        : (chosenNow ? '当前已选' : '点击选择，或拖到已选区域');
+
+                    var dot = el('span', 'BpTagDot');
+                    if (tag.color) dot.style.background = tag.color;
+                    option.appendChild(dot);
+
+                    var body = el('span', 'BpTagOptionBody');
+                    body.appendChild(el('span', 'BpTagOptionName', tag.name || ('#' + tag.id)));
+                    var meta = tagMeta(tag);
+                    if (meta) body.appendChild(el('span', 'BpTagOptionMeta', meta));
+                    option.appendChild(body);
+
+                    tagFlags(tag).forEach(function (flag) {
+                        option.appendChild(el('span', 'BpTagFlag', flag));
+                    });
+
+                    option.addEventListener('click', function () {
+                        clickOption(tag);
+                    });
+
+                    option.addEventListener('keydown', function (ev) {
+                        if (ev.key === 'Enter' || ev.key === ' ') {
+                            ev.preventDefault();
+                            clickOption(tag);
+                        }
+                    });
+
+                    option.addEventListener('dragstart', function (ev) {
+                        tagDrag = { kind: 'tag', tag: tag };
+                        option.classList.add('is-dragging');
+                        ev.dataTransfer.effectAllowed = 'copyMove';
+                        ev.dataTransfer.setData('text/plain', String(tag.id));
+                    });
+
+                    option.addEventListener('dragend', function () {
+                        option.classList.remove('is-dragging');
+                        tagDrag = null;
+                        clearTagDropState();
+                    });
+
+                    poolList.appendChild(option);
+                });
+            }
+
+            function renderChosen() {
+                drop.innerHTML = '';
+                chosenCount.textContent = String(selected.length);
+                chosenCount.className = 'BpTagCount' + (field.required && selected.length === 0 ? ' BpTagCount--warn' : '');
+
+                if (selected.length === 0) {
+                    drop.appendChild(el('div', 'BpTagDropEmpty', multiple
+                        ? '尚未选择标签。点击标签列表中的标签，或直接拖到这里；可多选并拖动排序。'
+                        : '尚未选择标签。点击标签列表中的标签，或直接拖到这里（只能选 1 个）。'));
+
+                    return;
+                }
+
+                selected.forEach(function (item) {
+                    var key = entryKey(item);
+                    var chip = el('div', 'BpTagChip'
+                        + (multiple ? '' : ' BpTagChip--static')
+                        + (item.tag ? '' : ' BpTagChip--warn'));
+                    chip.draggable = multiple;
+                    chip.dataset.key = key;
+
+                    if (item.tag) {
+                        var dot = el('span', 'BpTagDot');
+                        if (item.tag.color) dot.style.background = item.tag.color;
+                        chip.appendChild(dot);
+
+                        var body = el('span', 'BpTagChipBody');
+                        body.appendChild(el('span', 'BpTagChipName', item.tag.name || ('#' + item.tag.id)));
+                        var meta = tagMeta(item.tag);
+                        if (meta) body.appendChild(el('span', 'BpTagChipMeta', meta));
+                        chip.appendChild(body);
+                    } else {
+                        var warnBody = el('span', 'BpTagChipBody');
+                        warnBody.appendChild(el('span', 'BpTagChipName', item.raw));
+                        warnBody.appendChild(el('span', 'BpTagChipMeta', '论坛中不存在该标签（可能已删除，或为历史手填值）'));
+                        chip.appendChild(warnBody);
+                    }
+
+                    var remove = el('button', 'BpTagChipRemove', '×');
+                    remove.type = 'button';
+                    remove.title = '移除该标签';
+                    remove.setAttribute('aria-label', '移除标签');
+                    remove.addEventListener('click', function (ev) {
+                        ev.stopPropagation();
+                        removeEntry(key);
+                    });
+                    chip.appendChild(remove);
+
+                    if (multiple) {
+                        chip.addEventListener('dragstart', function (ev) {
+                            tagDrag = { kind: 'chip', key: key };
+                            chip.classList.add('is-dragging');
+                            ev.dataTransfer.effectAllowed = 'move';
+                            ev.dataTransfer.setData('text/plain', item.raw || String(item.tag && item.tag.id));
+                        });
+
+                        chip.addEventListener('dragend', function () {
+                            chip.classList.remove('is-dragging');
+                            tagDrag = null;
+                            clearTagDropState();
+                        });
+                    }
+
+                    drop.appendChild(chip);
+                });
+            }
+
+            function clearTagDropState() {
+                drop.classList.remove('BpTagDrop--active');
+                clearInsert(drop);
+            }
+
+            // dragenter 也要接受拖拽：某些环境（触控板/自动化）进入落点后立刻松开，
+            // 不会再有 dragover，若只在 dragover 里 preventDefault 则 drop 不会被触发。
+            drop.addEventListener('dragenter', function (ev) {
+                if (!tagDrag) return;
+                ev.preventDefault();
+                ev.dataTransfer.dropEffect = tagDrag.kind === 'tag' && multiple ? 'copy' : 'move';
+                drop.classList.add('BpTagDrop--active');
+            });
+
+            drop.addEventListener('dragover', function (ev) {
+                if (!tagDrag) return;
+                ev.preventDefault();
+                ev.dataTransfer.dropEffect = tagDrag.kind === 'tag' && multiple ? 'copy' : 'move';
+                drop.classList.add('BpTagDrop--active');
+
+                clearInsert(drop);
+                var index = dropIndexIn(drop, '.BpTagChip', ev.clientY);
+                var chips = Array.prototype.slice.call(drop.querySelectorAll('.BpTagChip'));
+                var line = el('div', 'BpInsert');
+                if (index >= chips.length) {
+                    drop.appendChild(line);
+                } else {
+                    drop.insertBefore(line, chips[index]);
+                }
+            });
+
+            drop.addEventListener('dragleave', function (ev) {
+                if (ev.relatedTarget && drop.contains(ev.relatedTarget)) return;
+                drop.classList.remove('BpTagDrop--active');
+                clearInsert(drop);
+            });
+
+            drop.addEventListener('drop', function (ev) {
+                if (!tagDrag) return;
+                ev.preventDefault();
+                ev.stopPropagation();
+
+                var payload = tagDrag;
+                tagDrag = null;
+                var index = dropIndexIn(drop, '.BpTagChip', ev.clientY);
+                clearTagDropState();
+
+                if (payload.kind === 'tag') {
+                    dropTagAt(payload.tag, index);
+                } else {
+                    moveChip(payload.key, index);
+                }
+            });
+
+            renderPool();
+            renderChosen();
+
+            return picker;
         }
 
         // -- 插入位置指示 --------------------------------------------------
 
         function insertIndex(list, clientY) {
             var items = Array.prototype.slice.call(list.querySelectorAll('.BpTask'));
+            for (var i = 0; i < items.length; i++) {
+                var rect = items[i].getBoundingClientRect();
+                if (clientY < rect.top + rect.height / 2) return i;
+            }
+            return items.length;
+        }
+
+        /** 通用插入位置：按鼠标纵坐标在容器内同类元素间定位。 */
+        function dropIndexIn(container, selector, clientY) {
+            var items = Array.prototype.slice.call(container.querySelectorAll(selector));
             for (var i = 0; i < items.length; i++) {
                 var rect = items[i].getBoundingClientRect();
                 if (clientY < rect.top + rect.height / 2) return i;
@@ -1057,12 +2228,13 @@
 
             var items = Array.prototype.slice.call(list.querySelectorAll('.BpTask'));
             var index = insertIndex(list, clientY);
+            var anchor = index < items.length ? items[index].closest('.BpTaskWrap') : null;
 
             var line = el('div', 'BpInsert');
-            if (index >= items.length) {
-                list.appendChild(line);
+            if (anchor && anchor.parentNode === list) {
+                list.insertBefore(line, anchor);
             } else {
-                list.insertBefore(line, items[index]);
+                list.appendChild(line);
             }
         }
 
@@ -1139,7 +2311,7 @@
             return post({
                 action: 'assign',
                 userId: account.userId,
-                tasks: account.tasks.map(function (t) { return { key: t.key, config: t.config || {} }; })
+                tasks: account.tasks.map(function (t) { return { key: t.key, config: normalizeConfig(t.config) }; })
             }).then(function () {
                 if (saving) saving.textContent = '已保存';
                 setTimeout(function () {
@@ -1313,17 +2485,43 @@
                 thead.appendChild(headRow);
                 table.appendChild(thead);
 
+                var statusLabels = {
+                    pending: '待执行',
+                    running: '执行中',
+                    success: '成功',
+                    failed: '失败',
+                    skipped: '已跳过'
+                };
+
                 var tbody = el('tbody');
                 data.rows.forEach(function (row) {
                     var tr = el('tr');
-                    tr.appendChild(el('td', '', String(row.id)));
-                    tr.appendChild(el('td', '', row.taskKey));
-                    tr.appendChild(el('td', '', '#' + row.botUserId));
+
+                    tr.appendChild(el('td', 'BpNowrap', String(row.id)));
+
+                    var def = taskMap[row.taskKey];
+                    var taskCell = el('td', '', def ? def.label : row.taskKey);
+                    taskCell.title = row.taskKey;
+                    tr.appendChild(taskCell);
+
+                    var account = state.accounts.filter(function (a) { return a.userId === row.botUserId; })[0];
+                    tr.appendChild(el(
+                        'td',
+                        'BpNowrap',
+                        account ? account.username + ' #' + row.botUserId : '#' + row.botUserId
+                    ));
+
                     var statusCell = el('td');
-                    statusCell.appendChild(el('span', 'BpBadge BpBadge--' + row.status, row.status));
+                    statusCell.appendChild(el(
+                        'span',
+                        'BpBadge BpBadge--' + row.status,
+                        statusLabels[row.status] || row.status
+                    ));
                     tr.appendChild(statusCell);
-                    tr.appendChild(el('td', '', String(row.attempts)));
-                    tr.appendChild(el('td', '', row.finishedAt || row.startedAt || row.claimedAt || '—'));
+
+                    tr.appendChild(el('td', 'BpNowrap', String(row.attempts)));
+                    tr.appendChild(el('td', 'BpNowrap', row.finishedAt || row.startedAt || row.claimedAt || '—'));
+
                     var errCell = el('td', 'BpErr', row.error || '—');
                     tr.appendChild(errCell);
                     tbody.appendChild(tr);
@@ -1352,6 +2550,7 @@
 
         // -- 启动 ----------------------------------------------------------
 
+        buildTagIndex();
         renderPool();
         renderBots();
         loadRuns(1);

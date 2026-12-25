@@ -59,13 +59,16 @@ class TaskPoolRunner
         $flarum = $base.'/flarum';
 
         $pending = array_values($items);
+        $pendingCount = count($pending);
+        $next = 0;
         /** @var array<int, array{item: array<string, mixed>, process: Process, startedAt: float, timedOut: bool}> $running */
         $running = [];
         $failures = 0;
 
-        while ($pending !== [] || $running !== []) {
-            while (count($running) < $concurrency && $pending !== []) {
-                $item = array_shift($pending);
+        while ($next < $pendingCount || $running !== []) {
+            while (count($running) < $concurrency && $next < $pendingCount) {
+                // 用游标推进代替 array_shift，避免每启动一个子进程就重排整个待执行数组。
+                $item = $pending[$next++];
                 $attempt = max(1, (int) ($item['attempt'] ?? $defaultAttempt));
 
                 try {
@@ -88,8 +91,9 @@ class TaskPoolRunner
             $now = microtime(true);
             $finishedAny = false;
 
-            foreach ($running as $index => &$entry) {
+            foreach ($running as $index => $entry) {
                 $process = $entry['process'];
+                $timedOut = false;
 
                 if ($process->isRunning()) {
                     if ($now - $entry['startedAt'] <= self::CHILD_TIMEOUT) {
@@ -97,7 +101,7 @@ class TaskPoolRunner
                     }
 
                     $process->stop(2);
-                    $entry['timedOut'] = true;
+                    $timedOut = true;
                 }
 
                 $exitCode = $process->getExitCode();
@@ -110,7 +114,7 @@ class TaskPoolRunner
                 unset($running[$index]);
                 $finishedAny = true;
 
-                if ($entry['timedOut']) {
+                if ($timedOut) {
                     $this->recordChildFailure($entry['item'], sprintf(
                         '任务执行子进程超时（>%d 秒），已中止。',
                         self::CHILD_TIMEOUT,
@@ -136,8 +140,6 @@ class TaskPoolRunner
                 ));
                 $failures++;
             }
-
-            unset($entry);
 
             if (! $finishedAny) {
                 usleep(self::POLL_INTERVAL_US);

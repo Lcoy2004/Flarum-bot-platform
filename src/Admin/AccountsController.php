@@ -150,8 +150,9 @@ class AccountsController implements RequestHandlerInterface
                 return Json::respond(['error' => $error], 422);
             }
         } else {
-            $account = $this->bots->upsert(
-                $userId,
+            // 直接复用上面已查出的记录，避免 upsert() 再按 user_id 查一次。
+            $account = $this->bots->update(
+                $existing,
                 $isEnabled,
                 is_string($persona) ? $persona : null,
                 $taskConfig,

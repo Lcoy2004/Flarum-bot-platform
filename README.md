@@ -26,7 +26,7 @@ Flarum 2.x 通用机器人自动化框架。平台提供**运行基础设施**�
   → validateContext() 校验
   → RunManager::claim() 单条 INSERT 占用 dedupe_key（唯一索引兜底幂等）
   → 完整上下文（仅标量）写入运行记录 context，排入一个统一 BotDrainJob
-  → worker 取出 Drain：从库里按权重领取可执行运行（每波最多 batch_size 条）
+  → worker 取出 Drain：从库里按权重领取可执行运行（每波最多 4 × 并发数 条）
   → 单条内联 TaskExecutor；多条交 TaskPoolRunner 共享子进程池（concurrency 上限）
   → CapabilityGuard 以机器人 actor 逐项 User::can()
   → BotTaskType::execute($context, $actor)（内部走 BotAction → 原生 JSON:API）
@@ -104,6 +104,7 @@ curl -X POST https://your-forum/api/bot-platform/accounts \
 ```
 
 - 注册即自动加入 `Bots` 分组；注销即退组。
+- 若站点启用 `fof/terms` 强制条款：机器人无法在前台点击同意，平台会自动代为接受现行全部强制条款（忽略可选条款）——注册时写入、首次启动补偿存量机器人（之后启动零查询快速跳过）、条款新增/更新后全量刷新并更新同步标记、每次执行任务前轻量自愈。无需手工操作；未启用 `fof/terms` 时安全空转。
 - `taskConfig`：**键存在即启用**该任务，值为配置数组（`{}` 表示用默认配置）；删除键即禁用。
 - `priority`：调度权重 `1..100`（默认 50），越大越先启动；省略时新建用默认、更新保持原值。
 
@@ -267,22 +268,30 @@ public function execute(array $context, User $actor): void
 |---|---|
 | `type: 'string'` | 文本框 |
 | `type: 'number'` | 数字框（保存为 number/null） |
-| `type: 'boolean'` | 复选框 |
+| `type: 'boolean'` | 复选框（整行可点击的开关行） |
 | `type: 'textarea'` | 多行文本 |
 | `type: 'string'` + `options: {值: 标签}` | 下拉选择 |
+| `type: 'tag'` | 论坛标签选择器（单选）：读取论坛标签，点选或拖入，保存标签 ID |
+| `type: 'tags'` | 论坛标签选择器（多选）：点选/拖入增删、拖动排序，保存逗号分隔的标签 ID |
+| `label` | 字段短标题；缺省时回退 `description`（兼容旧 schema） |
+| `description` | 字段说明文案，显示在标题下方 |
+| `placeholder` | 文本框占位符；缺省回退 `default` |
 | `required: true` | 标签后加 `*`（仅提示，不拦截） |
-| `description` | 字段标签文案 |
+| `default` | 新建任务项时的默认值 |
 
 ```php
 public function getConfigSchema(): array
 {
     return [
-        'tone'    => ['type' => 'string', 'options' => ['friendly' => '亲切', 'formal' => '正式'], 'default' => 'friendly', 'description' => '语气'],
-        'dry_run' => ['type' => 'boolean', 'default' => true, 'description' => '只记录不发送'],
+        'tone'    => ['type' => 'string', 'options' => ['friendly' => '亲切', 'formal' => '正式'], 'default' => 'friendly', 'label' => '语气', 'description' => '回复使用的口吻'],
+        'dry_run' => ['type' => 'boolean', 'default' => true, 'label' => '仅演练', 'description' => '只记录不发送'],
+        'tag'     => ['type' => 'tag', 'required' => true, 'default' => '', 'label' => '目标标签', 'description' => '从论坛标签中选择'],
+        'tags'    => ['type' => 'tags', 'required' => false, 'default' => '', 'label' => '附加标签', 'description' => '可多选、可排序'],
     ];
 }
 ```
 
+`tag` / `tags` 的候选项由面板从论坛标签读取并随片段下发（没有任务声明这两类字段时不查询标签表）；表单以卡片式布局展示标题、说明与控件。
 未声明的字段不会出现；扩展升级 schema 后界面自动跟随，无需迁移。
 
 ### 5.5 确认扩展加载成功
@@ -351,7 +360,7 @@ php flarum bot-platform:tick             # 手动执行一次
 
 ### 6.2 并发与队列（统一 Drain）
 
-- **单 worker 即可并发**：所有触发只负责 claim 运行记录（完整上下文存入 `context` 列）并排入一个 `BotDrainJob`；Drain 从数据库领取 `pending`（含等待重试）运行，按机器人权重降序，每波最多 `dispatch.batch_size`（默认 20，1..200）条，实际再受 `4 × concurrency` 上限约束。无论任务来自 cron / 事件 / 手动，单 `php flarum queue:work` 都能并行处理。
+- **单 worker 即可并发**：所有触发只负责 claim 运行记录（完整上下文存入 `context` 列）并排入一个 `BotDrainJob`；Drain 从数据库领取 `pending`（含等待重试）运行，按机器人权重降序，每波最多 `4 × dispatch.concurrency` 条（默认 4 → 16 条，倍率用于保证单波耗时不超出时间预算）。无论任务来自 cron / 事件 / 手动，单 `php flarum queue:work` 都能并行处理。
 - **原子领取**：Drain 用条件 UPDATE（`pending` → `running`、`attempts+1`）抢占每条运行；多个 `queue:work` 并发时同一条运行也只会被一个 worker 执行（`running` 行不会被别的 Drain 抢走）。
 - **波内并发**：单条任务在当前进程内联执行，省去子进程开销；多条任务交共享子进程池 `Run\TaskPoolRunner`，以最多 `dispatch.concurrency`（默认 4，1..16）个独立 PHP 子进程执行（`php flarum bot-platform:run-task`，隐藏命令）；单任务子进程超时 300 秒。
 - **持续清空**：Drain 处理完一波继续取下一波，直到库里没有可执行运行。单次 Drain 时间预算 25 分钟（1500 秒，小于 Job 30 分钟超时）；用尽且仍有积压时会再排一个 Drain 接续。
@@ -362,8 +371,8 @@ php flarum bot-platform:tick             # 手动执行一次
 
 | 场景 | 建议 |
 |---|---|
-| 任务适中 | 默认 20 / 4，1 个 `queue:work` |
-| 任务成百上千 | 保持 1 个 `queue:work`，按需调大 `batch_size` 与 `concurrency` |
+| 任务适中 | 默认 4 并发，1 个 `queue:work` |
+| 任务成百上千 | 保持 1 个 `queue:work`，按需调大 `concurrency`；也可多开 worker 横向扩展 |
 | 单任务分钟级 | 调大 `concurrency`（≤ CPU 核数）；单任务超时 300 秒 |
 | 高配机器 | 调大 `concurrency`（≤ CPU 核数），注意 PHP 内存 |
 
@@ -438,7 +447,7 @@ public function buildContext(object $event): array
 |---|---|
 | 编排面板 | 「打开机器人编排面板」按钮 + 说明 |
 | 调度心跳 | 启用 tick；心跳频率（每分钟…每小时） |
-| 并发与吞吐 | 每波 Drain 领取任务数（1..200，默认 20）；共享子进程池并发数（1..16，默认 4） |
+| 并发与吞吐 | 共享子进程池并发数（1..16，默认 4） |
 | 运行记录与自愈 | 保留天数；卡死清扫阈值（分钟） |
 | 事件触发 | 忽略机器人自触发（防级联） |
 
@@ -448,10 +457,11 @@ public function buildContext(object $event): array
 
 内嵌在设置页标签 `?tab=panel`，由自定义 `ExtensionPage`（`js/dist/admin.js`）承载，经 `GET /admin/bot-platform/fragment` 拉取服务端渲染片段（`PanelController` + [views/admin/panel.blade.php](views/admin/panel.blade.php)）。交互为原生 HTML5 Drag & Drop，兼容「+ 点击添加」：
 
-- 任务池 → 拖到机器人卡片启用；卡片内拖动排序；拖回任务池或点 × 禁用；跨卡片拖拽即切换；
-- 每张卡片：启停、权重（1-100 数字框）、人格、移除、任务「运行」（立即入队）、「配置」（按 schema 生成表单）；
-- 面板状态条：tick、频率、Bot 分组、保留天数、卡死阈值、**并发 / 批量**、近 24h 运行、7 天成功率；
-- 「运行记录」区按任务 / 状态 / 机器人筛选分页（走 `/api/bot-platform/runs`）。
+- 任务池 → 拖到机器人卡片启用；卡片内拖动排序（行首序号显示当前顺序）；拖回任务池或点 × 禁用；跨卡片拖拽即切换；
+- 每张机器人卡片：头像与启停状态标签、权重（1-100 数字框）、启停、移除、人格 / 备注、已启用任务列表；任务行提供「运行」（立即入队）、「配置」（打开右侧配置抽屉，按 schema 生成配置表单，含标题/说明/控件；标签类字段为读取论坛标签的选择器，支持搜索、点选、拖入与拖动排序）；
+- 任务配置按「机器人 × 任务」独立保存：任务行显示「默认 / 已配置」状态标记，机器人标题下汇总已配置数量；不同机器人可为同一任务设置不同参数，配置抽屉关闭时自动落库并刷新标记；
+- 顶部概览：调度心跳、并发执行、近 24h 运行、7 天成功率四张指标卡，下方元信息条显示 Bot 分组、记录保留、卡死清扫阈值、是否忽略机器人自触发；
+- 「运行记录」区按任务 / 状态 / 机器人筛选分页（走 `/api/bot-platform/runs`），表格支持横向滚动，状态以中文徽标显示。
 
 旧地址 `GET /admin/bot-platform` 302 重定向到面板标签页。
 
@@ -493,12 +503,12 @@ public function buildContext(object $event): array
 |---|---|---|
 | `lcoy-bot-platform.tick.enabled` | `true` | tick 总开关；关闭后不规划不入队，但仍保留卡死记录清扫（事件/手动触发不受此开关影响） |
 | `lcoy-bot-platform.tick.frequency` | `minute` | `minute`/`5min`/`10min`/`15min`/`30min`/`hour` |
-| `lcoy-bot-platform.dispatch.batch_size` | `20` | 每波 Drain 领取任务数（1..200，实际不超过 4×并发数）；按权重排序后领取 |
-| `lcoy-bot-platform.dispatch.concurrency` | `4` | 共享子进程池并发数（1..16） |
+| `lcoy-bot-platform.dispatch.concurrency` | `4` | 共享子进程池并发数（1..16）；每波领取量自动取 `4 × 并发数` |
 | `lcoy-bot-platform.runs.retention_days` | `30` | 终态记录保留天数 |
 | `lcoy-bot-platform.stale.minutes` | `120` | 卡死清扫阈值（分钟） |
 | `lcoy-bot-platform.events.ignore_bot_actors` | `true` | 忽略机器人自己触发的事件 |
 | `lcoy-bot-platform.group_id` | — | Bot 分组 ID（自动创建/写入） |
+| `lcoy-bot-platform.terms.synced` | — | FoF Terms 同步标记：首次补偿后写入最近条款指纹，条款变更时刷新，用于让后续启动零查询跳过 |
 
 > 任务的 cron 粒度不得粗于 tick 频率：tick=15 分钟而任务 `*/5 * * * *` 时，只有落在 tick 时刻的实例会执行。
 
@@ -607,7 +617,7 @@ grep -h "bot-platform" storage/logs/*.log | tail -20   # demo-noop 每次执行�
 6. **tick 轻薄**：停机恢复只补最新实例；计划计算 O(1)。
 7. **失败分级**：权限拒绝终态；异常可重试；账号禁用 `skipped`。
 8. **每次内部 API 请求使用 actor 副本**：防止扩展序列化器给 actor 挂上计算属性、在后续保存时被当作列写回（实测 fof/upload + byobu 触发过）。
-9. **单 worker 即可并发**：所有触发收敛为一个幂等 Drain Job，从库里统一领取可执行运行 + 共享子进程池；`batch_size`/`concurrency` 可调，多起 worker 也能横向扩展（条件 UPDATE 原子领取，不重复执行）。
+9. **单 worker 即可并发**：所有触发收敛为一个幂等 Drain Job，从库里统一领取可执行运行 + 共享子进程池；`concurrency` 可调，多起 worker 也能横向扩展（条件 UPDATE 原子领取，不重复执行）。
 10. **事件监听绝不拖垮请求**：事件规划全过程捕获异常、日志通道失败也吞掉；平台故障只影响机器人任务。信封字段由平台覆盖，`buildContext()` 无法伪造身份或配置。
 
 ---

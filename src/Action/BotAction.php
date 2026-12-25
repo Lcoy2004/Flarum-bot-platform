@@ -19,6 +19,7 @@ use Lcoy\BotPlatform\Action\Concerns\ManagesContent;
 use Lcoy\BotPlatform\Action\Concerns\ManagesDialogs;
 use Lcoy\BotPlatform\Action\Concerns\ManagesPrivateDiscussions;
 use Lcoy\BotPlatform\Action\Concerns\ManagesTags;
+use Lcoy\BotPlatform\Bot\BotPolicyAcceptance;
 use Lcoy\BotPlatform\Contracts\ActionContext;
 use Psr\Http\Message\ResponseInterface;
 
@@ -65,10 +66,17 @@ class BotAction
     use ManagesPrivateDiscussions;
     use ManagesTags;
 
+    private ?BotPolicyAcceptance $terms = null;
+
+    /** @var array<int, true> 本实例已自愈过条款的 actor，避免每次 API 调用重复查询 */
+    private array $termsChecked = [];
+
     public function __construct(
         private readonly Client $client,
         private readonly BotActionRegistry $actions,
+        ?BotPolicyAcceptance $terms = null,
     ) {
+        $this->terms = $terms;
     }
 
     // -- 查询 ---------------------------------------------------------------
@@ -174,6 +182,8 @@ class BotAction
      */
     public function action(User $actor, string $name, array $input = [], ?ActionContext $context = null): mixed
     {
+        $this->ensureTerms($actor);
+
         return $this->actions->call($actor, $name, $input, $context);
     }
 
@@ -295,6 +305,8 @@ class BotAction
         array $body,
         string $action,
     ): array {
+        $this->ensureTerms($actor);
+
         try {
             $client = $this->client->withActor($this->cleanActor($actor));
 
@@ -377,6 +389,25 @@ class BotAction
         $decoded = json_decode($raw, true);
 
         return is_array($decoded) ? $decoded : [];
+    }
+
+    /**
+     * 公开动作/请求入口的条款自愈（非机器人普通用户调用时同样安全）。
+     */
+    private function ensureTerms(User $actor): void
+    {
+        if ($this->terms === null) {
+            return;
+        }
+
+        $id = (int) $actor->id;
+
+        if (isset($this->termsChecked[$id])) {
+            return;
+        }
+
+        $this->termsChecked[$id] = true;
+        $this->terms->ensureFor($actor);
     }
 
     /**

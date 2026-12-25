@@ -45,14 +45,6 @@ class BotDrainJob extends AbstractJob
 {
     use RefreshesWorkerCaches;
 
-    public const BATCH_SIZE_KEY = 'lcoy-bot-platform.dispatch.batch_size';
-
-    public const BATCH_SIZE_DEFAULT = 20;
-
-    public const BATCH_SIZE_MIN = 1;
-
-    public const BATCH_SIZE_MAX = 200;
-
     public const CONCURRENCY_KEY = 'lcoy-bot-platform.dispatch.concurrency';
 
     public const CONCURRENCY_DEFAULT = 4;
@@ -65,9 +57,9 @@ class BotDrainJob extends AbstractJob
     public const MAX_ATTEMPTS = 3;
 
     /**
-     * 每波领取量相对并发数的倍率上限：单波最坏耗时 ≈ 4 × 子进程超时（300s）
+     * 每波领取量 = 并发数 × 该倍率：单波最坏耗时 ≈ 4 × 子进程超时（300s）
      * = 1200s，确保一个波次不会超过 Drain 的 1500s 时间预算和 1800s Job 超时。
-     * 避免 batch_size 很大而子进程普遍卡满 300s 时整条 Drain 被 worker 杀掉，
+     * 避免子进程普遍卡满 300s 时整条 Drain 被 worker 杀掉，
      * 导致未开始的任务长时间停留在 running。
      */
     private const MAX_ITEMS_PER_CONCURRENCY = 4;
@@ -97,13 +89,6 @@ class BotDrainJob extends AbstractJob
         $this->forgetStaleCaches($container);
 
         $settings = $container->make(SettingsRepositoryInterface::class);
-        $batchSize = self::clampSetting(
-            $settings,
-            self::BATCH_SIZE_KEY,
-            self::BATCH_SIZE_DEFAULT,
-            self::BATCH_SIZE_MIN,
-            self::BATCH_SIZE_MAX,
-        );
         $concurrency = self::clampSetting(
             $settings,
             self::CONCURRENCY_KEY,
@@ -115,8 +100,8 @@ class BotDrainJob extends AbstractJob
         $runs = $container->make(RunManager::class);
         $executor = $container->make(TaskExecutor::class);
         $deadline = microtime(true) + self::TIME_BUDGET;
-        // 每波领取量再按并发倍率收敛，保证单波耗时有上界。
-        $waveLimit = min($batchSize, $concurrency * self::MAX_ITEMS_PER_CONCURRENCY);
+        // 每波领取量由并发数推导，保证单波耗时有上界。
+        $waveLimit = $concurrency * self::MAX_ITEMS_PER_CONCURRENCY;
 
         while (microtime(true) < $deadline) {
             $items = $this->nextItems($runs, $waveLimit);
@@ -151,7 +136,7 @@ class BotDrainJob extends AbstractJob
      *
      * @return array<int, array<string, mixed>>
      */
-    private function nextItems(RunManager $runs, int $batchSize): array
+    private function nextItems(RunManager $runs, int $limit): array
     {
         while (true) {
             $rows = TaskRun::query()
@@ -164,7 +149,7 @@ class BotDrainJob extends AbstractJob
                 ->where(TaskRun::TABLE.'.status', TaskRun::STATUS_PENDING)
                 ->orderByDesc(BotAccount::TABLE.'.priority')
                 ->orderBy(TaskRun::TABLE.'.id')
-                ->limit($batchSize)
+                ->limit($limit)
                 // 只取领取所需列：payload 是诊断摘要，列表领取不必读大 JSON 列。
                 ->get([
                     TaskRun::TABLE.'.id',

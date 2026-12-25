@@ -304,18 +304,6 @@
     // -- 并发与吞吐（section: throughput）------------------------------------
     extender.setting(function () {
         return {
-            setting: 'lcoy-bot-platform.dispatch.batch_size',
-            type: 'number',
-            min: 1,
-            max: 200,
-            label: t('batch_size_label'),
-            help: t('batch_size_help'),
-            section: 'throughput'
-        };
-    }, 100);
-
-    extender.setting(function () {
-        return {
             setting: 'lcoy-bot-platform.dispatch.concurrency',
             type: 'number',
             min: 1,

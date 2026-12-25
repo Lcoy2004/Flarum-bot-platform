@@ -14,6 +14,8 @@ declare(strict_types=1);
 namespace Lcoy\BotPlatform;
 
 use Flarum\Foundation\AbstractServiceProvider;
+use Flarum\Settings\SettingsRepositoryInterface;
+use Flarum\User\User;
 use Illuminate\Contracts\Container\Container;
 use Lcoy\BotPlatform\Action\BotAction;
 use Lcoy\BotPlatform\Action\BotActionRegistry;
@@ -23,6 +25,7 @@ use Lcoy\BotPlatform\Action\Builtin\Messages\MessagesActions;
 use Lcoy\BotPlatform\Action\Builtin\Tags\TagsActions;
 use Lcoy\BotPlatform\Bot\BotAccountService;
 use Lcoy\BotPlatform\Bot\BotGroupService;
+use Lcoy\BotPlatform\Bot\BotPolicyAcceptance;
 use Lcoy\BotPlatform\Bot\BotRegistrar;
 use Lcoy\BotPlatform\Capability\CapabilityGuard;
 use Lcoy\BotPlatform\Run\RunManager;
@@ -93,15 +96,60 @@ class BotPlatformServiceProvider extends AbstractServiceProvider
             );
         });
 
+        // FoF Terms：未接受强制条款的用户会被权限处理器降权为访客，
+        // Bots 分组权限全部失效。fof/terms 未启用时 policies 为 null，
+        // 服务所有方法安全空转。
+        $this->container->singleton(BotPolicyAcceptance::class, function (Container $container): BotPolicyAcceptance {
+            $policies = null;
+
+            if (
+                class_exists(\Flarum\Extension\ExtensionManager::class)
+                && class_exists(\FoF\Terms\Repositories\PolicyRepository::class)
+            ) {
+                try {
+                    if ($container->make(\Flarum\Extension\ExtensionManager::class)->isEnabled('fof-terms')) {
+                        $policies = $container->make(\FoF\Terms\Repositories\PolicyRepository::class);
+                    }
+                } catch (\Throwable) {
+                    $policies = null;
+                }
+            }
+
+            $settings = $container->bound(SettingsRepositoryInterface::class)
+                ? $container->make(SettingsRepositoryInterface::class)
+                : null;
+
+            return new BotPolicyAcceptance(
+                $policies,
+                $settings instanceof SettingsRepositoryInterface ? $settings : null,
+                $this->logger($container)
+            );
+        });
+
         $this->container->singleton(BotAccountService::class);
         $this->container->singleton(BotGroupService::class);
-        $this->container->singleton(BotRegistrar::class);
+        $this->container->singleton(BotRegistrar::class, function (Container $container): BotRegistrar {
+            return new BotRegistrar(
+                $container->make(BotAccountService::class),
+                $container->make(BotGroupService::class),
+                fn (User $user) => $container->make(BotPolicyAcceptance::class)->acceptFor($user)
+            );
+        });
         $this->container->singleton(BotAction::class);
         $this->container->singleton(TaskSourceResolver::class);
         $this->container->singleton(RunManager::class);
         $this->container->singleton(TriggerDispatcher::class);
         $this->container->singleton(RunStats::class);
         $this->container->singleton(CapabilityGuard::class);
+    }
+
+    /**
+     * 站点启动时做一次存量机器人强制条款补偿（按条款指纹避免重复写库），
+     * 覆盖「启用扩展前已存在」或「接受记录被清理」的机器人。
+     */
+    public function boot(BotPolicyAcceptance $terms): void
+    {
+        $terms->reconcileIfNeeded();
     }
 
     private function logger(Container $container): ?LoggerInterface

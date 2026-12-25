@@ -30,10 +30,20 @@ use Illuminate\Database\UniqueConstraintViolationException;
  */
 class BotRegistrar
 {
+    /** @var (\Closure(User): void)|null */
+    private readonly ?\Closure $acceptPolicies;
+
+    /**
+     * @param (callable(User): void)|null $acceptPolicies
+     *        注册时同步站点强制条款（如 FoF Terms）。机器人无法在前台点击
+     *        同意，未接受强制条款的账号会被降权为访客，Bots 分组权限失效。
+     */
     public function __construct(
         private readonly BotAccountService $bots,
         private readonly BotGroupService $groups,
+        ?callable $acceptPolicies = null,
     ) {
+        $this->acceptPolicies = $acceptPolicies === null ? null : \Closure::fromCallable($acceptPolicies);
     }
 
     /**
@@ -79,11 +89,15 @@ class BotRegistrar
         $connection = BotAccount::query()->getConnection();
 
         try {
-            return $connection->transaction(function () use ($userId, $enabled, $persona, $taskConfig, $priority): array {
+            return $connection->transaction(function () use ($userId, $user, $enabled, $persona, $taskConfig, $priority): array {
                 $account = $this->bots->upsert($userId, $enabled, $persona, $taskConfig, $priority);
 
                 // 全自动：新机器人立即加入 Bot 分组，管理员只需按任务要求授权一次。
                 $this->groups->addUser($userId);
+
+                if ($this->acceptPolicies !== null) {
+                    ($this->acceptPolicies)($user);
+                }
 
                 return [$account, null];
             });

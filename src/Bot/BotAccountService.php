@@ -41,6 +41,13 @@ class BotAccountService
     /** @var Collection<array-key, BotAccount>|null */
     private ?Collection $enabledCache = null;
 
+    private ?BotPolicyAcceptance $terms = null;
+
+    public function __construct(?BotPolicyAcceptance $terms = null)
+    {
+        $this->terms = $terms;
+    }
+
     /**
      * 清空请求内快照（写操作与队列 Job 入口调用）。
      */
@@ -59,6 +66,20 @@ class BotAccountService
     public function allAccounts(): Collection
     {
         return $this->allCache ??= BotAccount::query()->get();
+    }
+
+    /**
+     * 判断某个用户是否是被平台接管的机器人账号（复用请求内快照）。
+     */
+    public function isBotUser(int $userId): bool
+    {
+        if ($userId <= 0) {
+            return false;
+        }
+
+        return $this->allAccounts()->contains(
+            static fn (BotAccount $account): bool => (int) $account->user_id === $userId,
+        );
     }
 
     /**
@@ -133,6 +154,11 @@ class BotAccountService
             return [null, sprintf('机器人账号（用户 #%d）对应的用户不存在，可能已被删除。', $botUserId)];
         }
 
+        // 鉴权前的自愈：即使条款在运行时新增/更新，或接受记录被清理，
+        // 也先补齐再让 CapabilityGuard 走原生权限检查，避免被降权为访客。
+        // 上面已确认账号存在且启用，传 knownBot 跳过重复的账号查询。
+        $this->terms?->ensureFor($user, true);
+
         return [$user, null];
     }
 
@@ -151,13 +177,19 @@ class BotAccountService
         // 显式逐属性赋值，不用 firstOrNew 的批量赋值：Flarum 的模型默认
         // 不允许 mass assignment（Laravel 13 的 $guarded 语义），走
         // firstOrNew(['user_id' => …]) 会抛 MassAssignmentException。
-        $account = BotAccount::query()->where('user_id', $userId)->first()
-            ?? new BotAccount();
+        $account = BotAccount::query()->where('user_id', $userId)->first();
 
+        if ($account !== null) {
+            return $this->update($account, $enabled, $persona, $taskConfig, $priority);
+        }
+
+        $account = new BotAccount();
         $this->applyAttributes($account, $userId, $enabled, $persona, $taskConfig, $priority);
 
         try {
-            $saved = $this->saveIfDirty($account);
+            if ($this->saveIfDirty($account)) {
+                $this->flush();
+            }
         } catch (UniqueConstraintViolationException $e) {
             // 并发首次注册：另一请求先插入了同一 user_id，改为更新那一行。
             $account = BotAccount::query()->where('user_id', $userId)->first();
@@ -166,11 +198,25 @@ class BotAccountService
                 throw $e;
             }
 
-            $this->applyAttributes($account, $userId, $enabled, $persona, $taskConfig, $priority);
-            $saved = $this->saveIfDirty($account);
+            return $this->update($account, $enabled, $persona, $taskConfig, $priority);
         }
 
-        if ($saved) {
+        return $account;
+    }
+
+    /**
+     * 更新已载入的账号（调用方已查过记录时直接传入，避免重复 SELECT）。
+     */
+    public function update(
+        BotAccount $account,
+        bool $enabled,
+        ?string $persona,
+        ?array $taskConfig,
+        ?int $priority = null,
+    ): BotAccount {
+        $this->applyAttributes($account, (int) $account->user_id, $enabled, $persona, $taskConfig, $priority);
+
+        if ($this->saveIfDirty($account)) {
             $this->flush();
         }
 

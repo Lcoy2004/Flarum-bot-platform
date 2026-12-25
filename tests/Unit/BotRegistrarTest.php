@@ -112,6 +112,26 @@ final class BotRegistrarTest extends DatabaseTestCase
         self::assertSame('用户 #77 不是已注册的机器人账号。', $error);
     }
 
+    public function test_register_accepts_required_policies_for_bot(): void
+    {
+        $this->insertUser(42, 'helper-bot');
+
+        $accepted = [];
+        $registrar = new BotRegistrar(
+            new BotAccountService(),
+            $this->groups,
+            function (User $user) use (&$accepted): void {
+                $accepted[] = $user->id;
+            }
+        );
+
+        [$account, $error] = $registrar->register(42);
+
+        self::assertNull($error);
+        self::assertNotNull($account);
+        self::assertSame([42], $accepted, '注册机器人时必须同步接受站点强制条款，否则 Bots 分组权限会被降权为访客');
+    }
+
     /**
      * 插入一个还不是机器人的普通用户。
      */

@@ -37,7 +37,6 @@ class SettingsController implements RequestHandlerInterface
         'lcoy-bot-platform.runs.retention_days',
         'lcoy-bot-platform.stale.minutes',
         'lcoy-bot-platform.events.ignore_bot_actors',
-        BotDrainJob::BATCH_SIZE_KEY,
         BotDrainJob::CONCURRENCY_KEY,
     ];
 
@@ -140,12 +139,8 @@ class SettingsController implements RequestHandlerInterface
             }
         }
 
-        // 并发与批量：范围与 BotDrainJob 的常量保持一致。
+        // 并发数：范围与 BotDrainJob 的常量保持一致。
         $ranges = [
-            BotDrainJob::BATCH_SIZE_KEY => [
-                BotDrainJob::BATCH_SIZE_MIN,
-                BotDrainJob::BATCH_SIZE_MAX,
-            ],
             BotDrainJob::CONCURRENCY_KEY => [
                 BotDrainJob::CONCURRENCY_MIN,
                 BotDrainJob::CONCURRENCY_MAX,

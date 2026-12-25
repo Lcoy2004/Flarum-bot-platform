@@ -100,6 +100,17 @@ final class BotAccountServiceTest extends DatabaseTestCase
         self::assertNull($service->setPriority(999, 1));
     }
 
+    public function test_is_bot_user_recognises_registered_accounts(): void
+    {
+        $this->makeBot(7, true, null);
+
+        $service = new BotAccountService();
+
+        self::assertTrue($service->isBotUser(7));
+        self::assertFalse($service->isBotUser(999));
+        self::assertFalse($service->isBotUser(0));
+    }
+
     public function test_account_snapshots_are_flushed_after_writes(): void
     {
         $this->makeBot(7, true, ['a' => []]);

@@ -119,7 +119,6 @@ final class BotDrainJobTest extends DatabaseTestCase
     {
         $this->makeBot(7, true, ['demo' => []]);
         $this->bindRegistry(new FakeTask('demo'));
-        $this->settings->set(BotDrainJob::BATCH_SIZE_KEY, 20);
         $this->settings->set(BotDrainJob::CONCURRENCY_KEY, 1);
 
         for ($i = 1; $i <= 5; $i++) {

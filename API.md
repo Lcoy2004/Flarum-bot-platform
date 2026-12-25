@@ -155,23 +155,30 @@ cron 去重键格式：`task_key|bot_user_id|occurrence`（同一分钟实例唯
 |---|---|
 | `type: 'string'` | 文本框 |
 | `type: 'number'` | 数字框（保存为 number/null） |
-| `type: 'boolean'` | 复选框 |
+| `type: 'boolean'` | 复选框（整行可点击的开关行） |
 | `type: 'textarea'` | 多行文本 |
 | `type: 'string'` + `options: {值: 标签}` | 下拉选择 |
-| `required: true` | 标签加 `*`（仅提示，不拦截） |
+| `type: 'tag'` | 论坛标签选择器（单选）：读取站点标签，点选或拖入，保存标签 ID 字符串 |
+| `type: 'tags'` | 论坛标签选择器（多选）：点选/拖入增删、拖动排序，保存英文逗号分隔的标签 ID 列表 |
+| `label` | 字段短标题；缺省时回退 `description`（兼容旧 schema） |
+| `description` | 字段说明文案，显示在标题下方 |
+| `placeholder` | 文本框占位符；缺省回退 `default` |
+| `required: true` | 标题后加 `*`（仅提示，不拦截） |
 | `default` | 新建任务项时的默认值 |
-| `description` | 字段标签文案 |
 
 ```php
 public function getConfigSchema(): array
 {
     return [
-        'tone'    => ['type' => 'string', 'options' => ['friendly' => '亲切', 'formal' => '正式'], 'default' => 'friendly', 'description' => '语气'],
-        'dry_run' => ['type' => 'boolean', 'default' => true, 'description' => '只记录不发送'],
+        'tone'    => ['type' => 'string', 'options' => ['friendly' => '亲切', 'formal' => '正式'], 'default' => 'friendly', 'label' => '语气', 'description' => '回复使用的口吻'],
+        'dry_run' => ['type' => 'boolean', 'default' => true, 'label' => '仅演练', 'description' => '只记录不发送'],
+        'tag'     => ['type' => 'tag', 'required' => true, 'default' => '', 'label' => '目标标签', 'description' => '从论坛标签中选择'],
+        'tags'    => ['type' => 'tags', 'required' => false, 'default' => '', 'label' => '附加标签', 'description' => '可多选、可排序'],
     ];
 }
 ```
 
+`tag` / `tags` 的选项由面板从论坛标签（`flarum/tags`）读取并随面板片段下发，无需扩展自行请求；没有任务声明这两类字段时不查询标签表。
 未声明的字段不会出现；升级 schema 后界面自动跟随，无需迁移。
 `taskConfig` 语义是「键存在即启用」：空数组 `{}` 表示启用并使用全部默认值，删除键即禁用。
 
@@ -900,8 +907,7 @@ curl -X POST https://your-forum/api/bot-platform/accounts \
 | `lcoy-bot-platform.runs.retention_days` | int ≥ 1（默认 30） | 终态运行记录保留天数（每日 03:30 修剪） |
 | `lcoy-bot-platform.stale.minutes` | int ≥ 1（默认 120） | `pending`/`running` 超过该分钟数由 tick 清扫为 `failed` |
 | `lcoy-bot-platform.events.ignore_bot_actors` | bool（默认 true） | 忽略机器人自己触发的事件（防级联） |
-| `lcoy-bot-platform.dispatch.batch_size` | `1..200`（默认 20） | 每波 Drain 最多领取的运行数（另受 `4 × concurrency` 上限约束） |
-| `lcoy-bot-platform.dispatch.concurrency` | `1..16`（默认 4） | 共享子进程池并发数 |
+| `lcoy-bot-platform.dispatch.concurrency` | `1..16`（默认 4） | 共享子进程池并发数；每波领取量自动取 `4 × 并发数` |
 
 ```bash
 curl -X POST https://your-forum/api/bot-platform/settings \
