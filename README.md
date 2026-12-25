@@ -1,6 +1,6 @@
 # Bot Platform
 
-Flarum 2.x 通用机器人自动化框架。平台只提供**运行基础设施**（账号、触发、队列、授权、幂等、运行记录），不内置任何业务行为；具体任务由其他扩展通过 `BotTaskTypes` 扩展点注册。
+Flarum 2.x 通用机器人自动化框架。平台提供**运行基础设施**（账号、触发、队列、授权、幂等、运行记录）与一组核心 `BotAction` API（发帖、回复、互动点赞、标签、私信等），不内置业务任务；具体任务由其他扩展通过 `BotTaskTypes` 扩展点注册。
 
 - 包名：`lcoy/bot-platform`　命名空间：`Lcoy\BotPlatform`
 - 依赖：Flarum `^2.0`（在 2.1.0 上验证）、PHP `^8.3`
@@ -161,6 +161,7 @@ pending ──beginAttempt──▶ running ──markSuccess──▶ success
 - **可重试**仅指普通异常：回到 `pending` 并写入 `error`，下一波 Drain 自动重试；达到 `MAX_ATTEMPTS = 3` 次落终态 `failed`。重试时平台跳过已终态的运行。
 - 领取用条件 UPDATE 原子抢占（`pending` → `running` 且 `attempts+1`），多个 `queue:work` 并发时同一条运行也只会被一个 worker 执行。
 - **权限拒绝是终态**：`CapabilityDenied` 直接 `failed`，不会重试。
+- **调度策略跳过**：定时触发错过窗口或上一轮尚未结束时，直接以 `skipped` 终态落库并在 `error` 写明原因，不占用 `pending`、不入队。
 - **卡死清扫**：每次 tick 把 `pending`/`running` 超过 `stale.minutes`（默认 120）的记录批量标记 `failed`（worker 崩溃自愈）。
 - **修剪**：每日 03:30 删除终态且超过 `runs.retention_days`（默认 30 天）的记录。
 
@@ -336,12 +337,12 @@ final class CreatePostAction implements \Lcoy\BotPlatform\Contracts\BotActionHan
 
 1. 清扫卡死记录（`stale.minutes`，`--dry-run` 除外）——即使 `tick.enabled` 关闭也会执行，保证事件/手动触发的卡死运行能自愈；
 2. `tick.enabled` 关闭时在此退出（不规划、不占用、不入队、不推进 last-tick）；
-3. `SchedulePlanner` 对每个 cron 任务 × 已启用的订阅机器人，找出 `(lastTick, now]` 窗口内**最后一次**到期实例（`getPreviousRunDate`，O(1)）；
-4. 逐条 `validateContext` → 合并为一个批次交给 `TriggerDispatcher`（占用 + 排入一个统一 Drain Job）。
+3. `SchedulePlanner` 对每个 cron 任务 × 已启用的订阅机器人，找出 `(lastTick, now]` 窗口内**最后一次**到期实例（`getPreviousRunDate`，O(1)）；若距离到期已超过一个 tick 周期，则标记为错过窗口；
+4. 逐条处理：错过窗口的直接记为 `skipped`（写入可读原因）；其余 `validateContext` 后合并为一个批次交给 `TriggerDispatcher`（检查重叠 → 占用 → 排入一个统一 Drain Job）。
 
 坏 cron 表达式（`CronExpression` 解析失败）、构造失败的任务类型、或 `getSchedule()/getEvents()` 抛错都只跳过/记日志该任务自身，不会拖垮整个 tick。
 
-停机后恢复只补跑最新一次，**不倾倒积压**。tick 完成时间写入缓存 `lcoy-bot-platform:last-tick`；缓存丢失时保守假设上一分钟刚 tick 过。
+**默认跳过策略**：定时触发错过窗口（延迟超过一个 tick 周期）或同一机器人同一任务上一轮尚未结束时，都跳过并写入一条 `skipped` 运行记录说明原因，不补跑、不排队，等待下一次正常到期；窗口中更早的实例直接忽略，**不倾倒积压**。事件与管理员手动触发不受重叠策略约束。tick 完成时间写入缓存 `lcoy-bot-platform:last-tick`；缓存丢失时保守假设上一分钟刚 tick 过。
 
 ```bash
 php flarum bot-platform:tick --dry-run   # 只打印计划，不占用、不入队、不推进 last-tick
@@ -645,7 +646,8 @@ lcoy/bot-platform/
 ├── src/
 │   ├── BotPlatformServiceProvider.php
 │   ├── Bot/                       # BotAccount、BotAccountService、BotGroupService、BotRegistrar
-│   ├── Action/                    # BotAction、BotActionFailed、BotActionRegistry、ActionInputValidator
+│   ├── Action/                    # BotAction（传输/查询/扩展动作）、BotActionFailed、BotActionRegistry、ActionInputValidator
+│   │   ├── Concerns/              # 动作域 trait：内容、标签、私信、私密讨论
 │   │   └── Builtin/               # 内置动作 Provider（按扩展分子目录：Tags / Likes / Messages / Byobu）
 │   ├── Contracts/                 # 扩展契约：BotActionHandler、BotActionProvider、ActionContext
 │   ├── Task/                      # 任务契约、注册表、来源解析、NoopTask

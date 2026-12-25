@@ -100,6 +100,85 @@ final class TriggerDispatcherTest extends DatabaseTestCase
         self::assertSame(0, TaskRun::query()->count(), '本批所有占用都必须释放');
     }
 
+    public function test_cron_trigger_is_skipped_when_previous_run_is_active(): void
+    {
+        $bot = $this->makeBot(7, true, null);
+        $queue = new SpyQueue();
+        [$dispatcher, $type] = $this->dispatcher($queue);
+
+        $context = ['task_key' => 'fake', 'bot_user_id' => 7, 'trigger' => 'cron'];
+
+        $first = $dispatcher->enqueue($type, $bot, $context, 'fake|7|occ-1');
+        $second = $dispatcher->enqueue($type, $bot, $context, 'fake|7|occ-2');
+
+        self::assertTrue($first->queued());
+        self::assertSame(DispatchResult::SKIPPED, $second->status);
+        self::assertStringContainsString('尚未结束', (string) $second->reason);
+        self::assertStringContainsString('#'.$first->run->id, (string) $second->reason);
+
+        // 只排入一次 Drain；第二次以 skipped 终态留痕，不会被领取。
+        self::assertCount(1, $queue->pushed);
+        self::assertSame(2, TaskRun::query()->count());
+
+        $skipped = TaskRun::query()->where('dedupe_key', 'fake|7|occ-2')->first();
+        self::assertNotNull($skipped);
+        self::assertSame(TaskRun::STATUS_SKIPPED, $skipped->status);
+        self::assertStringContainsString('尚未结束', (string) $skipped->error);
+    }
+
+    public function test_non_cron_trigger_is_not_limited_by_overlap_policy(): void
+    {
+        $bot = $this->makeBot(7, true, null);
+        $queue = new SpyQueue();
+        [$dispatcher, $type] = $this->dispatcher($queue);
+
+        $first = $dispatcher->enqueue(
+            $type,
+            $bot,
+            ['task_key' => 'fake', 'bot_user_id' => 7, 'trigger' => 'cron'],
+            'fake|7|cron-1',
+        );
+        $event = $dispatcher->enqueue(
+            $type,
+            $bot,
+            ['task_key' => 'fake', 'bot_user_id' => 7, 'trigger' => 'event'],
+            'fake|7|event-1',
+        );
+
+        self::assertTrue($first->queued());
+        self::assertTrue($event->queued(), '事件触发不受定时重叠策略约束');
+        self::assertCount(2, $queue->pushed);
+        self::assertSame(2, TaskRun::query()->count());
+    }
+
+    public function test_skip_reason_is_recorded_as_skipped_without_queueing(): void
+    {
+        $bot = $this->makeBot(7, true, null);
+        $queue = new SpyQueue();
+        [$dispatcher, $type] = $this->dispatcher($queue);
+
+        $results = $dispatcher->enqueueBatch([[
+            'type' => $type,
+            'bot' => $bot,
+            'context' => ['task_key' => 'fake', 'bot_user_id' => 7, 'trigger' => 'cron'],
+            'dedupe_key' => 'fake|7|missed',
+            'payload' => ['trigger' => 'cron', 'occurrence' => '2026-01-01 09:00'],
+            'skip_reason' => '错过定时窗口：应于 2026-01-01 09:00 执行，当前已延迟 180 分钟，按默认策略跳过。',
+        ]]);
+
+        self::assertSame(DispatchResult::SKIPPED, $results[0]->status);
+        self::assertSame([], $queue->pushed, '错过窗口只记录跳过，不入队');
+
+        $run = TaskRun::query()->where('dedupe_key', 'fake|7|missed')->first();
+        self::assertNotNull($run);
+        self::assertNotNull($results[0]->run);
+        self::assertSame($run->id, $results[0]->run->id);
+        self::assertSame(TaskRun::STATUS_SKIPPED, $run->status);
+        self::assertNotNull($run->finished_at);
+        self::assertStringContainsString('错过定时窗口', (string) $run->error);
+        self::assertSame('cron', $run->context['trigger']);
+    }
+
     public function test_duplicate_dedupe_key_is_skipped(): void
     {
         $bot = $this->makeBot(7, true, null);

@@ -9,6 +9,7 @@ use Flarum\Http\ActorReference;
 use Flarum\Http\RouteCollection;
 use Flarum\Http\RouteCollectionUrlGenerator;
 use Flarum\Http\UrlGenerator;
+use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\Access\AbstractPolicy;
 use Flarum\User\Access\Gate;
 use Flarum\User\Exception\PermissionDeniedException;
@@ -33,6 +34,7 @@ use Lcoy\BotPlatform\Admin\RunsController;
 use Lcoy\BotPlatform\Admin\SettingsController;
 use Lcoy\BotPlatform\Admin\StatsController;
 use Lcoy\BotPlatform\Admin\TasksController;
+use Lcoy\BotPlatform\Job\BotDrainJob;
 use Lcoy\BotPlatform\Task\TaskSourceResolver;
 use PHPUnit\Framework\TestCase;
 
@@ -169,6 +171,46 @@ final class AdminSecurityTest extends TestCase
             '/forum/admin#/extension/lcoy-bot-platform?tab=panel',
             $response->getHeaderLine('Location')
         );
+    }
+
+    public function test_settings_normalizes_and_validates_in_one_pass(): void
+    {
+        $controller = new SettingsController($this->createStub(SettingsRepositoryInterface::class));
+        $normalize = new \ReflectionMethod($controller, 'normalize');
+
+        [$normalized, $errors] = $normalize->invoke($controller, [
+            'lcoy-bot-platform.tick.frequency' => '15min',
+            'lcoy-bot-platform.tick.enabled' => 'false',
+            'lcoy-bot-platform.events.ignore_bot_actors' => '1',
+            'lcoy-bot-platform.runs.retention_days' => '30',
+            'lcoy-bot-platform.stale.minutes' => ' 15 ',
+            BotDrainJob::BATCH_SIZE_KEY => '25',
+            BotDrainJob::CONCURRENCY_KEY => '2',
+        ]);
+
+        self::assertSame([], $errors);
+        self::assertSame('15min', $normalized['lcoy-bot-platform.tick.frequency']);
+        self::assertFalse($normalized['lcoy-bot-platform.tick.enabled']);
+        self::assertTrue($normalized['lcoy-bot-platform.events.ignore_bot_actors']);
+        self::assertSame(30, $normalized['lcoy-bot-platform.runs.retention_days']);
+        self::assertSame(15, $normalized['lcoy-bot-platform.stale.minutes']);
+        self::assertSame(25, $normalized[BotDrainJob::BATCH_SIZE_KEY]);
+        self::assertSame(2, $normalized[BotDrainJob::CONCURRENCY_KEY]);
+
+        [$normalized, $errors] = $normalize->invoke($controller, [
+            'lcoy-bot-platform.tick.frequency' => '7min',
+            'lcoy-bot-platform.tick.enabled' => 'maybe',
+            'lcoy-bot-platform.runs.retention_days' => '3abc',
+            BotDrainJob::BATCH_SIZE_KEY => (string) (BotDrainJob::BATCH_SIZE_MAX + 1),
+        ]);
+
+        self::assertSame([], $normalized);
+        self::assertSame([
+            'lcoy-bot-platform.tick.frequency',
+            'lcoy-bot-platform.tick.enabled',
+            'lcoy-bot-platform.runs.retention_days',
+            BotDrainJob::BATCH_SIZE_KEY,
+        ], array_keys($errors));
     }
 
     private function actorReference(User $actor): ActorReference

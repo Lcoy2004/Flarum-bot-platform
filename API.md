@@ -189,7 +189,8 @@ public function getConfigSchema(): array
 - **底层**：经 Flarum 内部 `Api\Client`（`withActor($actor)`）发 JSON:API 请求，校验、事件、通知、限流、格式化全部原生触发，**不绕过任何权限**。
 - **返回值**：解码后的 JSON:API 数组（`data` / `included` / `relationships`）。`find*` / `discussionTags` / `discussionRecipients` 返回单个资源或 `null`。
 - **错误**：任何失败抛 `BotActionFailed`，消息直接可读（含 `[状态码]`），可直接进入运行记录 `error` 列；**不存在静默失败**。
-- **可选依赖**：标签（`flarum/tags`）、锁（`flarum/lock`）、置顶（`flarum/sticky`）、点赞（`flarum/likes`）、私信（`flarum/messages`）、私密讨论（`fof/byobu`）未启用时，对应方法以 4xx 失败并给出可读原因。
+- **主要支持范围**：内容（发帖/回复/编辑/删除）、可见性、互动点赞、标签、私信与基础查询为主支持 API；对应上游扩展（`flarum/tags`、`flarum/likes`、`flarum/messages`）未启用时，相关方法以 4xx 失败并给出可读原因。
+- **可选扩展**：锁（`flarum/lock`）、置顶（`flarum/sticky`）、私密讨论（`fof/byobu`）按站点启用情况可选支持，未启用时对应方法以 4xx 失败。
 
 ### 3.2 方法索引（41 个强类型方法）
 

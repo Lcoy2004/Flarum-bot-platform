@@ -42,17 +42,16 @@ class ActionInputValidator
             }
 
             if (! array_key_exists($field, $input)) {
-                if (array_key_exists('default', $rules)) {
-                    $input[$field] = $rules['default'];
+                if (! array_key_exists('default', $rules)) {
+                    if (! empty($rules['required'])) {
+                        $errors[] = "缺少必填参数 {$field}";
+                    }
 
                     continue;
                 }
 
-                if (! empty($rules['required'])) {
-                    $errors[] = "缺少必填参数 {$field}";
-                }
-
-                continue;
+                // 默认值也必须走完整校验与归一化，避免默认值与 schema 不一致。
+                $input[$field] = $rules['default'];
             }
 
             $value = $input[$field];

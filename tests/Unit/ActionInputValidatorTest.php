@@ -50,6 +50,36 @@ final class ActionInputValidatorTest extends TestCase
         self::assertArrayNotHasKey('missingOptional', $result);
     }
 
+    public function test_defaults_go_through_validation_and_normalization(): void
+    {
+        $result = $this->validator->validate('demo:defaults', [
+            'limit' => ['type' => 'integer', 'min' => 1, 'max' => 10, 'default' => ' 5 '],
+            'enabled' => ['type' => 'boolean', 'default' => true],
+            'status' => ['type' => 'select', 'enum' => ['draft', 'published'], 'default' => 'draft'],
+        ], []);
+
+        self::assertSame(5, $result['limit']);
+        self::assertTrue($result['enabled']);
+        self::assertSame('draft', $result['status']);
+    }
+
+    public function test_invalid_or_required_null_default_is_rejected(): void
+    {
+        try {
+            $this->validator->validate('demo:bad-default', [
+                'limit' => ['type' => 'integer', 'min' => 1, 'default' => 'oops'],
+                'required' => ['type' => 'string', 'required' => true, 'default' => null],
+            ], []);
+
+            self::fail('不合法的默认值也必须被校验拦截');
+        } catch (BotActionFailed $e) {
+            $message = $e->getMessage();
+
+            self::assertStringContainsString('参数 limit 必须是 integer 类型', $message);
+            self::assertStringContainsString('参数 required 不能为空', $message);
+        }
+    }
+
     public function test_integer_enum_matches_after_cast(): void
     {
         $result = $this->validator->validate('demo:enum', [

@@ -30,6 +30,20 @@ use Illuminate\Console\Scheduling\Event;
 class TickSchedule
 {
     /**
+     * 设置值 → tick 周期（分钟）。tick 也用它判断到期实例是否已错过。
+     *
+     * @var array<string, int>
+     */
+    public const FREQUENCY_MINUTES = [
+        'minute' => 1,
+        '5min' => 5,
+        '10min' => 10,
+        '15min' => 15,
+        '30min' => 30,
+        'hour' => 60,
+    ];
+
+    /**
      * 设置值 → 调度频率。常量表达式不允许放闭包，用静态方法构造。
      *
      * @return array<string, callable(Event): void>

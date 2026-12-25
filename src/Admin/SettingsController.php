@@ -15,6 +15,7 @@ namespace Lcoy\BotPlatform\Admin;
 
 use Flarum\Http\RequestUtil;
 use Flarum\Settings\SettingsRepositoryInterface;
+use Lcoy\BotPlatform\Console\TickSchedule;
 use Lcoy\BotPlatform\Job\BotDrainJob;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -65,28 +66,14 @@ class SettingsController implements RequestHandlerInterface
             }
         }
 
-        $errors = $this->validate($updates);
+        [$normalized, $errors] = $this->normalize($updates);
 
         if ($errors !== []) {
             return Json::respond(['error' => implode(' ', $errors), 'keys' => $errors], 422);
         }
 
-        foreach ($updates as $key => $value) {
-            if (in_array($key, self::BOOLEAN_KEYS, true)) {
-                // 已通过 validate()：严格解析，避免 "false" 被 (bool) 当成 true。
-                $this->settings->set($key, (bool) Input::bool($value));
-
-                continue;
-            }
-
-            if ($key === 'lcoy-bot-platform.tick.frequency') {
-                $this->settings->set($key, (string) $value);
-
-                continue;
-            }
-
-            // 已通过 validate() 的正整数键。
-            $this->settings->set($key, (int) Input::positiveInt($value));
+        foreach ($normalized as $key => $value) {
+            $this->settings->set($key, $value);
         }
 
         // 回显全部平台设置的当前值，方便调用方核对。
@@ -100,25 +87,40 @@ class SettingsController implements RequestHandlerInterface
     }
 
     /**
+     * 一轮完成校验与归一化，避免「先校验、再按类型重解析」两份逻辑漂移。
+     *
      * @param array<string, mixed> $updates
-     * @return array<string, string> 键 => 错误信息
+     * @return array{0: array<string, bool|int|string>, 1: array<string, string>} [归一化值, 键 => 错误信息]
      */
-    private function validate(array $updates): array
+    private function normalize(array $updates): array
     {
+        $normalized = [];
         $errors = [];
 
         if (array_key_exists('lcoy-bot-platform.tick.frequency', $updates)) {
             $frequency = $updates['lcoy-bot-platform.tick.frequency'];
+            $allowed = array_keys(TickSchedule::FREQUENCY_MINUTES);
 
             // 先判类型再比对，避免数组等脏值触发 Array to string conversion 警告。
-            if (! is_string($frequency) || ! in_array($frequency, ['minute', '5min', '10min', '15min', '30min', 'hour'], true)) {
-                $errors['lcoy-bot-platform.tick.frequency'] = '频率只支持 minute/5min/10min/15min/30min/hour。';
+            if (! is_string($frequency) || ! in_array($frequency, $allowed, true)) {
+                $errors['lcoy-bot-platform.tick.frequency'] = '频率只支持 '.implode('/', $allowed).'。';
+            } else {
+                $normalized['lcoy-bot-platform.tick.frequency'] = $frequency;
             }
         }
 
         foreach (self::BOOLEAN_KEYS as $key) {
-            if (array_key_exists($key, $updates) && Input::bool($updates[$key]) === null) {
+            if (! array_key_exists($key, $updates)) {
+                continue;
+            }
+
+            // 严格解析，避免 "false" 被 (bool) 当成 true。
+            $value = Input::bool($updates[$key]);
+
+            if ($value === null) {
                 $errors[$key] = '必须是布尔值（true/false）。';
+            } else {
+                $normalized[$key] = $value;
             }
         }
 
@@ -129,8 +131,12 @@ class SettingsController implements RequestHandlerInterface
 
             // 严格整数校验："3abc"、"3.5" 之类不能被 (int) 静默截断后接受，
             // 布尔值（filter_var 会把 true 当成 1）同样拒绝。
-            if (Input::positiveInt($updates[$key]) === null) {
+            $value = Input::positiveInt($updates[$key]);
+
+            if ($value === null) {
                 $errors[$key] = '必须是不小于 1 的整数。';
+            } else {
+                $normalized[$key] = $value;
             }
         }
 
@@ -151,11 +157,15 @@ class SettingsController implements RequestHandlerInterface
                 continue;
             }
 
-            if (Input::intInRange($updates[$key], $min, $max) === null) {
+            $value = Input::intInRange($updates[$key], $min, $max);
+
+            if ($value === null) {
                 $errors[$key] = sprintf('必须是 %d..%d 的整数。', $min, $max);
+            } else {
+                $normalized[$key] = $value;
             }
         }
 
-        return $errors;
+        return [$normalized, $errors];
     }
 }

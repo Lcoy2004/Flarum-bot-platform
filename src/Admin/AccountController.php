@@ -36,7 +36,12 @@ class AccountController implements RequestHandlerInterface
     {
         RequestUtil::getActor($request)->assertAdmin();
 
-        $userId = (int) $request->getAttribute('userId');
+        // 路由参数严格按正整数解析，避免 "12abc" 之类被 (int) 截断后误删其他账号。
+        $userId = Input::positiveInt($request->getAttribute('userId'));
+
+        if ($userId === null) {
+            return Json::respond(['error' => 'userId 必须是正整数。'], 422);
+        }
 
         if ($error = $this->registrar->deregister($userId)) {
             return Json::respond(['error' => $error], 404);

@@ -97,31 +97,39 @@ class TickCommand extends AbstractCommand
         $lastTick = $this->lastTick($now);
         // CronExpression 只接受字符串时区。
         $timezone = (string) $this->config->get('app.timezone', 'UTC');
+        $frequency = (string) $this->settings->get('lcoy-bot-platform.tick.frequency', 'minute');
+        $graceMinutes = TickSchedule::FREQUENCY_MINUTES[$frequency] ?? 1;
 
-        $planned = $this->planner->plan($this->registry, $bots, $lastTick, $now, $timezone);
+        $planned = $this->planner->plan($this->registry, $bots, $lastTick, $now, $timezone, $graceMinutes);
 
         $enqueued = 0;
+        $skipped = 0;
         $entries = [];
 
         foreach ($planned as $trigger) {
             $type = $trigger['type'];
             $bot = $trigger['bot'];
             $context = $trigger['context'];
+            /** @var string|null $skipReason */
+            $skipReason = $trigger['skip_reason'] ?? null;
 
-            // dry-run 也要能看到校验失败，与真实路径同一判定。
-            // 扩展的 validateContext 抛错只跳过这一条，不打挂整个心跳。
-            try {
-                $error = $type->validateContext($context);
-            } catch (\Throwable $e) {
-                $this->comment(sprintf('跳过 %s：validateContext 异常：%s', $type->getKey(), $e->getMessage()));
+            // 错过窗口的实例按默认策略跳过，不校验也不执行，直接记录原因。
+            if ($skipReason === null) {
+                // dry-run 也要能看到校验失败，与真实路径同一判定。
+                // 扩展的 validateContext 抛错只跳过这一条，不打挂整个心跳。
+                try {
+                    $error = $type->validateContext($context);
+                } catch (\Throwable $e) {
+                    $this->comment(sprintf('跳过 %s：validateContext 异常：%s', $type->getKey(), $e->getMessage()));
 
-                continue;
-            }
+                    continue;
+                }
 
-            if ($error !== null) {
-                $this->comment(sprintf('跳过 %s：%s', $type->getKey(), $error === '' ? '上下文校验未通过。' : $error));
+                if ($error !== null) {
+                    $this->comment(sprintf('跳过 %s：%s', $type->getKey(), $error === '' ? '上下文校验未通过。' : $error));
 
-                continue;
+                    continue;
+                }
             }
 
             // cron 实例的天然身份：任务 + 机器人 + 到期时刻。同一实例
@@ -129,7 +137,17 @@ class TickCommand extends AbstractCommand
             $dedupeKey = implode('|', [$type->getKey(), (int) $bot->user_id, $trigger['occurrence']]);
 
             if ($dryRun) {
-                $this->info(sprintf('[dry-run] %s × 机器人#%d @ %s', $type->getKey(), $bot->user_id, $trigger['occurrence']));
+                if ($skipReason !== null) {
+                    $this->comment(sprintf(
+                        '[dry-run] 跳过 %s × 机器人#%d @ %s：%s',
+                        $type->getKey(),
+                        $bot->user_id,
+                        $trigger['occurrence'],
+                        $skipReason,
+                    ));
+                } else {
+                    $this->info(sprintf('[dry-run] %s × 机器人#%d @ %s', $type->getKey(), $bot->user_id, $trigger['occurrence']));
+                }
 
                 continue;
             }
@@ -140,6 +158,7 @@ class TickCommand extends AbstractCommand
                 'context' => $context,
                 'dedupe_key' => $dedupeKey,
                 'payload' => ['trigger' => 'cron', 'occurrence' => $trigger['occurrence']],
+                'skip_reason' => $skipReason,
             ];
         }
 
@@ -150,6 +169,8 @@ class TickCommand extends AbstractCommand
             foreach ($results as $result) {
                 if ($result->queued()) {
                     $enqueued++;
+                } elseif ($result->skipped()) {
+                    $skipped++;
                 }
             }
         }
@@ -157,8 +178,9 @@ class TickCommand extends AbstractCommand
         $this->rememberTick($now, $dryRun);
 
         $this->info(sprintf(
-            'tick 完成：入队 %d 个任务实例，%s。上次 tick：%s。%s',
+            'tick 完成：入队 %d 个任务实例%s，%s。上次 tick：%s。%s',
             $enqueued,
+            $skipped > 0 ? sprintf('，按策略跳过 %d 条', $skipped) : '',
             $dryRun ? '跳过清扫' : ($swept > 0 ? sprintf('清扫 %d 条卡死记录', $swept) : '无需清扫'),
             $lastTick->format('Y-m-d H:i:s'),
             $dryRun ? '（dry-run：未占用、未入队、未清扫、未推进 last-tick）' : '',

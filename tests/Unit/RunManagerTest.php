@@ -44,6 +44,45 @@ final class RunManagerTest extends DatabaseTestCase
         self::assertNotNull($this->runs->claim('fake', 8, 'fake|8|2026-01-01 12:10'));
     }
 
+    public function test_record_skipped_is_terminal_and_deduplicated(): void
+    {
+        $run = $this->runs->recordSkipped(
+            'fake',
+            7,
+            'fake|7|missed',
+            '错过定时窗口，按默认策略跳过。',
+            ['trigger' => 'cron'],
+            ['task_key' => 'fake', 'bot_user_id' => 7, 'dedupe_key' => 'fake|7|missed'],
+        );
+
+        self::assertNotNull($run);
+        self::assertSame(TaskRun::STATUS_SKIPPED, $run->status);
+        self::assertTrue($run->isFinal());
+        self::assertNotNull($run->claimed_at);
+        self::assertNotNull($run->finished_at);
+        self::assertStringContainsString('错过定时窗口', (string) $run->error);
+
+        // 同一 dedupe_key 不重复记录。
+        self::assertNull($this->runs->recordSkipped('fake', 7, 'fake|7|missed', '重复'));
+        self::assertSame(1, TaskRun::query()->count());
+    }
+
+    public function test_active_run_returns_only_pending_or_running_of_same_task_and_bot(): void
+    {
+        self::assertNull($this->runs->activeRun('fake', 7));
+
+        $run = $this->runs->claim('fake', 7, 'active-1');
+        self::assertSame($run->id, $this->runs->activeRun('fake', 7)?->id);
+        self::assertNull($this->runs->activeRun('fake', 8));
+        self::assertNull($this->runs->activeRun('other', 7));
+
+        $this->runs->markRunning($run, 1);
+        self::assertSame($run->id, $this->runs->activeRun('fake', 7)?->id);
+
+        $this->runs->markSuccess($run);
+        self::assertNull($this->runs->activeRun('fake', 7), '终态不再视为占用中');
+    }
+
     public function test_release_claim_allows_retriggering(): void
     {
         $run = $this->runs->claim('fake', 7, 'fake|7|occ-1');

@@ -46,17 +46,90 @@ class RunManager
         ?array $payload = null,
         ?array $context = null,
     ): ?TaskRun {
+        return $this->insertRun(
+            $taskKey,
+            $botUserId,
+            $dedupeKey,
+            TaskRun::STATUS_PENDING,
+            Carbon::now(),
+            null,
+            null,
+            $payload,
+            $context,
+        );
+    }
+
+    /**
+     * 记录一次按调度策略跳过（错过窗口 / 上一轮未结束）的定时触发。
+     *
+     * 直接以终态 skipped 落库，绕过 pending，Drain 永远不会领取它；
+     * dedupe_key 仍受唯一索引保护，重复触发不会产生多条记录。
+     */
+    public function recordSkipped(
+        string $taskKey,
+        int $botUserId,
+        string $dedupeKey,
+        string $reason,
+        ?array $payload = null,
+        ?array $context = null,
+    ): ?TaskRun {
         $now = Carbon::now();
 
+        return $this->insertRun(
+            $taskKey,
+            $botUserId,
+            $dedupeKey,
+            TaskRun::STATUS_SKIPPED,
+            $now,
+            $now,
+            $this->truncate($reason),
+            $payload,
+            $context,
+        );
+    }
+
+    /**
+     * 同一机器人同一任务尚未结束（pending/running）的运行；用于定时触发
+     * 的重叠判断。返回最近一条便于在跳过原因里指认。
+     */
+    public function activeRun(string $taskKey, int $botUserId): ?TaskRun
+    {
+        return TaskRun::query()
+            ->where('task_key', $taskKey)
+            ->where('bot_user_id', $botUserId)
+            ->whereIn('status', [TaskRun::STATUS_PENDING, TaskRun::STATUS_RUNNING])
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    /**
+     * 插入一条运行记录；撞 dedupe_key 唯一索引返回 null（幂等跳过）。
+     *
+     * @param array<string, mixed>|null $payload
+     * @param array<string, mixed>|null $context
+     */
+    private function insertRun(
+        string $taskKey,
+        int $botUserId,
+        string $dedupeKey,
+        string $status,
+        ?Carbon $claimedAt,
+        ?Carbon $finishedAt,
+        ?string $error,
+        ?array $payload,
+        ?array $context,
+    ): ?TaskRun {
         try {
             $run = new TaskRun();
             $run->task_key = $taskKey;
             $run->bot_user_id = $botUserId;
-            $run->status = TaskRun::STATUS_PENDING;
+            $run->status = $status;
             // 超长键哈希归一：dedupe_key 列限 190 字符，避免严格模式下写入失败；
             // 哈希是确定性的，同一原始键仍得到同一个 dedupe_key。
             $run->dedupe_key = self::normalizeDedupeKey($dedupeKey);
-            $run->claimed_at = $now;
+            $run->claimed_at = $claimedAt;
+            $run->finished_at = $finishedAt;
+            $run->error = $error;
             $run->payload = $payload;
             $run->context = $context;
             $run->save();

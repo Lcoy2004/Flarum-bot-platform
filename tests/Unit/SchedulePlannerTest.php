@@ -74,6 +74,46 @@ final class SchedulePlannerTest extends DatabaseTestCase
         self::assertSame('2026-01-01 12:40', $triggers[0]['occurrence']);
     }
 
+    public function test_occurrence_within_grace_is_not_missed(): void
+    {
+        $bot = $this->makeBot(7, true, ['fake' => []]);
+        $registry = $this->registry('*/10 * * * *');
+
+        // 12:10 到期，tick 在 12:10:30 才执行（延迟 30 秒，处于 1 分钟宽限内）。
+        $triggers = $this->plan(
+            $registry,
+            [$bot],
+            '2026-01-01 12:00:00',
+            '2026-01-01 12:10:30',
+            1,
+        );
+
+        self::assertCount(1, $triggers);
+        self::assertNull($triggers[0]['skip_reason']);
+    }
+
+    public function test_occurrence_beyond_grace_is_marked_skipped_with_reason(): void
+    {
+        $bot = $this->makeBot(7, true, ['fake' => []]);
+        $registry = $this->registry('0 9 * * *');
+
+        // 09:00 到期，12:00 才恢复 tick：远超 1 分钟宽限，按默认策略跳过。
+        $triggers = $this->plan(
+            $registry,
+            [$bot],
+            '2026-01-01 08:00:00',
+            '2026-01-01 12:00:00',
+            1,
+        );
+
+        self::assertCount(1, $triggers);
+        self::assertSame('2026-01-01 09:00', $triggers[0]['occurrence']);
+        self::assertNotNull($triggers[0]['skip_reason']);
+        self::assertStringContainsString('错过定时窗口', $triggers[0]['skip_reason']);
+        self::assertStringContainsString('2026-01-01 09:00', $triggers[0]['skip_reason']);
+        self::assertStringContainsString('180 分钟', $triggers[0]['skip_reason']);
+    }
+
     public function test_occurrence_at_last_tick_is_not_replanned(): void
     {
         $bot = $this->makeBot(7, true, ['fake' => []]);
@@ -179,9 +219,9 @@ final class SchedulePlannerTest extends DatabaseTestCase
 
     /**
      * @param array<BotAccount> $bots
-     * @return array<int, array{type: mixed, bot: BotAccount, occurrence: string, context: array<string, mixed>}>
+     * @return array<int, array{type: mixed, bot: BotAccount, occurrence: string, skip_reason: string|null, context: array<string, mixed>}>
      */
-    private function plan(TaskTypeRegistry $registry, array $bots, string $lastTick, string $now): array
+    private function plan(TaskTypeRegistry $registry, array $bots, string $lastTick, string $now, ?int $graceMinutes = null): array
     {
         return (new SchedulePlanner())->plan(
             $registry,
@@ -189,6 +229,7 @@ final class SchedulePlannerTest extends DatabaseTestCase
             Carbon::parse($lastTick, self::TZ),
             Carbon::parse($now, self::TZ),
             self::TZ,
+            $graceMinutes,
         );
     }
 
