@@ -51,6 +51,9 @@ class BotActionRegistry
     /** @var array<string, BotActionHandler>|null 惰性构建；构建失败（如同名冲突）不缓存 */
     private ?array $handlers = null;
 
+    /** @var array<string, array<string, mixed>> 成功读取的动作描述缓存（describe() 抛错时不缓存） */
+    private array $describeCache = [];
+
     private readonly ActionInputValidator $validator;
 
     /**
@@ -118,7 +121,7 @@ class BotActionRegistry
 
         foreach ($this->all() as $name => $handler) {
             try {
-                $describe = $handler->describe();
+                $meta = $this->descriptorFor($name, $handler);
             } catch (\Throwable $e) {
                 $this->log?->warning(sprintf(
                     '[bot-platform] 读取动作 %s（%s）描述失败：%s',
@@ -130,27 +133,42 @@ class BotActionRegistry
                 continue;
             }
 
-            $capabilities = [];
-            foreach ((array) ($describe['capabilities'] ?? []) as $ability) {
-                if (is_string($ability) && $ability !== '') {
-                    $capabilities[] = $ability;
-                }
-            }
-
-            $label = $describe['label'] ?? null;
-
-            $items[] = [
-                'name' => $name,
-                'label' => is_string($label) && $label !== '' ? $label : $name,
-                'description' => is_string($describe['description'] ?? null) ? $describe['description'] : '',
-                'group' => is_string($describe['group'] ?? null) ? $describe['group'] : '',
-                'capabilities' => array_values(array_unique($capabilities)),
-                'input' => is_array($describe['input'] ?? null) ? $describe['input'] : [],
-                'provider' => $handler::class,
-            ];
+            $items[] = $meta + ['provider' => $handler::class];
         }
 
         return $items;
+    }
+
+    /**
+     * 读取并归一化动作描述（成功结果按动作名缓存；describe() 抛错时不缓存）。
+     *
+     * @return array{name: string, label: string, description: string, group: string, capabilities: array<int, string>, input: array<string, mixed>}
+     */
+    private function descriptorFor(string $name, BotActionHandler $handler): array
+    {
+        if (isset($this->describeCache[$name])) {
+            return $this->describeCache[$name];
+        }
+
+        $describe = $handler->describe();
+        $capabilities = [];
+
+        foreach ((array) ($describe['capabilities'] ?? []) as $ability) {
+            if (is_string($ability) && $ability !== '') {
+                $capabilities[] = $ability;
+            }
+        }
+
+        $label = $describe['label'] ?? null;
+
+        return $this->describeCache[$name] = [
+            'name' => $name,
+            'label' => is_string($label) && $label !== '' ? $label : $name,
+            'description' => is_string($describe['description'] ?? null) ? $describe['description'] : '',
+            'group' => is_string($describe['group'] ?? null) ? $describe['group'] : '',
+            'capabilities' => array_values(array_unique($capabilities)),
+            'input' => is_array($describe['input'] ?? null) ? $describe['input'] : [],
+        ];
     }
 
     /**
@@ -171,7 +189,7 @@ class BotActionRegistry
         $actorLabel = $this->actorLabel($actor);
 
         try {
-            $describe = $handler->describe();
+            $meta = $this->descriptorFor($name, $handler);
         } catch (\Throwable $e) {
             throw new BotActionFailed(sprintf(
                 '机器人「%s」执行动作 %s 失败：读取动作描述异常（%s）',
@@ -181,14 +199,9 @@ class BotActionRegistry
             ), 0, $e);
         }
 
-        $schema = is_array($describe['input'] ?? null) ? $describe['input'] : [];
-        $input = $this->validator->validate($name, $schema, $input);
+        $input = $this->validator->validate($name, $meta['input'], $input);
 
-        foreach ((array) ($describe['capabilities'] ?? []) as $ability) {
-            if (! is_string($ability) || $ability === '') {
-                continue;
-            }
-
+        foreach ($meta['capabilities'] as $ability) {
             if (! $actor->can($ability)) {
                 throw new CapabilityDenied(sprintf(
                     '机器人「%s」无权执行动作 %s：缺少能力 %s。',

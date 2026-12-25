@@ -165,6 +165,21 @@ final class TaskTypeRegistryTest extends TestCase
         self::assertSame('event-task', $descriptors[1]['key']);
         self::assertSame([\Flarum\Post\Event\Posted::class], $descriptors[1]['events']);
     }
+
+    public function test_descriptors_are_cached_after_first_build(): void
+    {
+        $type = new CountingDescriptorTask();
+        $registry = new TaskTypeRegistry(
+            [CountingDescriptorTask::class],
+            static fn (string $class) => $type,
+        );
+
+        $first = $registry->descriptors();
+        $second = $registry->descriptors();
+
+        self::assertSame($first, $second);
+        self::assertSame(1, $type->labelCalls, '任务元数据应只组装一次');
+    }
 }
 
 final class DuplicateTask extends FakeTask
@@ -198,6 +213,23 @@ final class EventOnlyTask extends FakeTask
     public function getEvents(): array
     {
         return [\Flarum\Post\Event\Posted::class];
+    }
+}
+
+final class CountingDescriptorTask extends FakeTask
+{
+    public int $labelCalls = 0;
+
+    public function getKey(): string
+    {
+        return 'counting-descriptor';
+    }
+
+    public function getLabel(): string
+    {
+        $this->labelCalls++;
+
+        return parent::getLabel();
     }
 }
 

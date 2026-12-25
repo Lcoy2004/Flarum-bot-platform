@@ -277,6 +277,21 @@ final class BotActionRegistryTest extends TestCase
         self::assertSame(7, $result['context']['botUserId']);
     }
 
+    public function test_describe_is_cached_for_descriptors_and_calls(): void
+    {
+        $handler = new CountingDescribeAction();
+        $registry = new BotActionRegistry(
+            [['class' => CountingDescribeAction::class, 'priority' => 100]],
+            static fn (string $class) => $handler,
+        );
+
+        $registry->descriptors();
+        $registry->call($this->actor(), 'blog:post.count', ['title' => 'a']);
+        $registry->call($this->actor(), 'blog:post.count', ['title' => 'b']);
+
+        self::assertSame(1, $handler->describeCalls, 'describe() 成功结果应在注册表内复用');
+    }
+
     /**
      * @param array<int, array{0: class-string<BotActionHandler>, 1?: int}> $classes
      */
@@ -339,6 +354,31 @@ class EchoAction implements BotActionHandler
 
 final class EchoAliasAction extends EchoAction
 {
+}
+
+final class CountingDescribeAction implements BotActionHandler
+{
+    public int $describeCalls = 0;
+
+    public function name(): string
+    {
+        return 'blog:post.count';
+    }
+
+    public function describe(): array
+    {
+        $this->describeCalls++;
+
+        return [
+            'label' => '计数动作',
+            'input' => ['title' => ['type' => 'string', 'required' => true]],
+        ];
+    }
+
+    public function handle(User $actor, array $input, ActionContext $context): mixed
+    {
+        return $input;
+    }
 }
 
 class BuiltinEchoAction extends EchoAction

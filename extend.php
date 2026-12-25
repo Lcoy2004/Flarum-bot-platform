@@ -137,18 +137,18 @@ $extenders = [
 // 判定为垃圾外链并置为待审。机器人账号由管理员配置且本身受权限守卫约束，
 // 这里只对已注册机器人放行 URL 白名单，不影响普通用户的风控。
 if (class_exists(\FoF\AntiSpam\Extend\ContentFilter::class)) {
-    $botUrlAllowed = [];
-
     $extenders[] = (new \FoF\AntiSpam\Extend\ContentFilter())
-        ->allowDomainCallback(static function (\Psr\Http\Message\UriInterface $uri, \Flarum\User\User $user) use (&$botUrlAllowed): bool {
+        ->allowDomainCallback(static function (\Psr\Http\Message\UriInterface $uri, \Flarum\User\User $user): bool {
             $userId = (int) $user->id;
 
             if ($userId <= 0) {
                 return false;
             }
 
-            // 目录正文一次检测会回调上百条链接，按用户缓存结果避免重复查询。
-            return $botUrlAllowed[$userId] ??= resolve(\Lcoy\BotPlatform\Bot\BotAccountService::class)
+            // BotAccountService 自带请求/Job 内快照（queue worker 每个 Job 入口
+            // 会 flush），目录正文上百条链接只查一次机器人账号；不再在闭包里
+            // 另建永久缓存，避免长驻 worker 跨 Job 读到过期的机器人名单。
+            return resolve(\Lcoy\BotPlatform\Bot\BotAccountService::class)
                 ->isBotUser($userId);
         });
 }

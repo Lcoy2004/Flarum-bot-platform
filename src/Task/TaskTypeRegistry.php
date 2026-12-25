@@ -42,6 +42,9 @@ class TaskTypeRegistry
     /** @var array<string, array<string, BotTaskType>>|null eventClass => key => 实例（事件触发时 O(1) 命中） */
     private ?array $eventMapCache = null;
 
+    /** @var array<int, array<string, mixed>>|null 已组装好的任务元数据缓存 */
+    private ?array $descriptorsCache = null;
+
     /** 是否已完成一次实例化（全部类都失败时也置位，避免每次调用重复重试）。 */
     private bool $initialized = false;
 
@@ -151,6 +154,10 @@ class TaskTypeRegistry
      */
     public function descriptors(): array
     {
+        if ($this->descriptorsCache !== null) {
+            return $this->descriptorsCache;
+        }
+
         $items = [];
 
         foreach ($this->all() as $key => $type) {
@@ -169,7 +176,7 @@ class TaskTypeRegistry
             }
         }
 
-        return $items;
+        return $this->descriptorsCache = $items;
     }
 
     public function get(string $key): ?BotTaskType

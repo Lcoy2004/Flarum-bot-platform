@@ -15,7 +15,6 @@ namespace Lcoy\BotPlatform\Event;
 
 use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\User;
-use Illuminate\Support\Collection;
 use Lcoy\BotPlatform\Bot\BotAccount;
 use Lcoy\BotPlatform\Bot\BotAccountService;
 use Lcoy\BotPlatform\Run\DispatchResult;
@@ -85,7 +84,7 @@ class EventPlanner
 
         // 防级联：机器人账号自己触发的动作默认被忽略，避免任务互相
         // 触发形成机器人到机器人的风暴。行为由设置控制。
-        if ($this->ignoreBotActors($event, $accounts)) {
+        if ($this->ignoreBotActors($event)) {
             return;
         }
 
@@ -202,10 +201,8 @@ class EventPlanner
     /**
      * 事件的发起者是否为机器人账号（设置
      * lcoy-bot-platform.events.ignore_bot_actors，默认开）。
-     *
-     * @param Collection<array-key, BotAccount> $accounts 已载入的全部机器人账号
      */
-    private function ignoreBotActors(object $event, Collection $accounts): bool
+    private function ignoreBotActors(object $event): bool
     {
         if (! property_exists($event, 'actor')) {
             return false;
@@ -221,8 +218,7 @@ class EventPlanner
             return false;
         }
 
-        return $accounts->contains(
-            static fn (BotAccount $account): bool => (int) $account->user_id === (int) $actor->id,
-        );
+        // 复用 BotAccountService 请求内快照（O(1) 集合查询）。
+        return $this->bots->isBotUser((int) $actor->id);
     }
 }

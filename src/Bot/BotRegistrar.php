@@ -99,6 +99,9 @@ class BotRegistrar
                     ($this->acceptPolicies)($user);
                 }
 
+                // 复用已加载的用户，调用方（如面板返回 username）无需再查一次 users。
+                $account->setRelation('user', $user);
+
                 return [$account, null];
             });
         } catch (UniqueConstraintViolationException) {

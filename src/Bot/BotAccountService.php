@@ -41,6 +41,9 @@ class BotAccountService
     /** @var Collection<array-key, BotAccount>|null */
     private ?Collection $enabledCache = null;
 
+    /** @var array<int, true>|null 机器人用户 ID 集合（判定 O(1)） */
+    private ?array $botUserIds = null;
+
     private ?BotPolicyAcceptance $terms = null;
 
     public function __construct(?BotPolicyAcceptance $terms = null)
@@ -55,6 +58,7 @@ class BotAccountService
     {
         $this->allCache = null;
         $this->enabledCache = null;
+        $this->botUserIds = null;
     }
 
     /**
@@ -77,9 +81,15 @@ class BotAccountService
             return false;
         }
 
-        return $this->allAccounts()->contains(
-            static fn (BotAccount $account): bool => (int) $account->user_id === $userId,
-        );
+        if ($this->botUserIds === null) {
+            $this->botUserIds = [];
+
+            foreach ($this->allAccounts() as $account) {
+                $this->botUserIds[(int) $account->user_id] = true;
+            }
+        }
+
+        return isset($this->botUserIds[$userId]);
     }
 
     /**

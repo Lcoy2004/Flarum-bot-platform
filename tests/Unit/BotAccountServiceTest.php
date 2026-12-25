@@ -125,4 +125,22 @@ final class BotAccountServiceTest extends DatabaseTestCase
 
         self::assertSame(['b'], array_keys((array) $service->allAccounts()->first()->task_config));
     }
+
+    public function test_is_bot_user_snapshot_refreshes_after_writes_and_flush(): void
+    {
+        $service = new BotAccountService();
+
+        self::assertFalse($service->isBotUser(9));
+
+        // 通过服务注册新机器人后，ID 快照立即失效。
+        $service->upsert(9, true, null, null);
+        self::assertTrue($service->isBotUser(9));
+
+        // 外部写入（如另一请求/任务）后，队列 Job 入口的 flush() 必须刷新。
+        $this->makeBot(10, true, null);
+        self::assertFalse($service->isBotUser(10));
+
+        $service->flush();
+        self::assertTrue($service->isBotUser(10));
+    }
 }
