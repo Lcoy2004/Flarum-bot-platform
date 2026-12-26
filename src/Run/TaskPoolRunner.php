@@ -179,7 +179,7 @@ class TaskPoolRunner
      */
     private function recordChildFailure(array $item, string $reason): void
     {
-        $run = TaskRun::find((int) ($item['run_id'] ?? 0));
+        $run = TaskRun::query()->find((int) ($item['run_id'] ?? 0), ['id', 'status', 'attempts']);
 
         if ($run === null || ! $run->isExecutable()) {
             return;

@@ -42,7 +42,13 @@ class TaskExecutor
      */
     public function run(array $item, int $attempt): ?\Throwable
     {
-        $run = TaskRun::find((int) ($item['run_id'] ?? 0));
+        // 执行期只需要状态机字段，不把大 JSON（context/payload）读进子进程内存。
+        $run = TaskRun::query()->find((int) ($item['run_id'] ?? 0), [
+            'id',
+            'status',
+            'attempts',
+            'started_at',
+        ]);
 
         if ($run === null || ! $run->isExecutable()) {
             // 记录不存在（被修剪）或已终态（重复投递）：幂等返回。

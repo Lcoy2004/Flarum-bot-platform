@@ -174,7 +174,16 @@ class PanelController implements RequestHandlerInterface
             $rows = \Flarum\Tags\Tag::query()
                 ->orderBy('position')
                 ->orderBy('id')
-                ->get();
+                ->get([
+                    'id',
+                    'name',
+                    'slug',
+                    'color',
+                    'parent_id',
+                    'position',
+                    'is_hidden',
+                    'is_restricted',
+                ]);
         } catch (\Throwable) {
             return [];
         }

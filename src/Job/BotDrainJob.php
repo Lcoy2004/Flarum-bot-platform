@@ -229,8 +229,11 @@ class BotDrainJob extends AbstractJob
             return;
         }
 
-        // 一次查询取回所有候选行，避免逐条 find 的 N 次查询。
-        $byId = TaskRun::query()->whereIn('id', $ids)->get()->keyBy('id');
+        // 一次查询取回候选行（只取收尾所需列），避免逐条 find 的 N 次查询。
+        $byId = TaskRun::query()
+            ->whereIn('id', $ids)
+            ->get(['id', 'status', 'attempts', 'error'])
+            ->keyBy('id');
 
         foreach ($byId as $run) {
             /** @var TaskRun $run */

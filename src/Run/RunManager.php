@@ -99,7 +99,7 @@ class RunManager
             ->where('bot_user_id', $botUserId)
             ->whereIn('status', [TaskRun::STATUS_PENDING, TaskRun::STATUS_RUNNING])
             ->orderByDesc('id')
-            ->first();
+            ->first(['id', 'status']);
     }
 
     /**

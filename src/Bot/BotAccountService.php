@@ -148,7 +148,10 @@ class BotAccountService
      */
     public function resolveActor(int $botUserId): array
     {
-        $account = BotAccount::query()->where('user_id', $botUserId)->first();
+        // 执行期只需要启用状态，不读取 persona/task_config 等大字段。
+        $account = BotAccount::query()
+            ->where('user_id', $botUserId)
+            ->first(['id', 'user_id', 'is_enabled']);
 
         if ($account === null) {
             return [null, sprintf('用户 #%d 不是已注册的机器人账号。', $botUserId)];

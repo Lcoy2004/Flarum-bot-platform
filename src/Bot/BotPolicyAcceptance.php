@@ -74,15 +74,16 @@ class BotPolicyAcceptance
         }
 
         try {
-            $mandatory = $this->mandatoryFrom($this->allPolicies());
-
-            if ($mandatory === []) {
+            // 只对已注册的机器人账号自愈，避免误改普通用户（如共享 BotAction 的非机器人 actor）。
+            // 调用方（BotAccountService::resolveActor）已查过账号时可传 $knownBot = true 省一次查询。
+            // 先判账号再读条款：普通用户走这里时连条款缓存都不用碰。
+            if (! $knownBot && ! BotAccount::query()->where('user_id', (int) $user->id)->exists()) {
                 return;
             }
 
-            // 只对已注册的机器人账号自愈，避免误改普通用户（如共享 BotAction 的非机器人 actor）。
-            // 调用方（BotAccountService::resolveActor）已查过账号时可传 $knownBot = true 省一次查询。
-            if (! $knownBot && ! BotAccount::query()->where('user_id', (int) $user->id)->exists()) {
+            $mandatory = $this->mandatoryFrom($this->allPolicies());
+
+            if ($mandatory === []) {
                 return;
             }
 
