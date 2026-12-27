@@ -21,6 +21,7 @@ use Lcoy\BotPlatform\Admin\AccountsController;
 use Lcoy\BotPlatform\Admin\ActionsController;
 use Lcoy\BotPlatform\Admin\ManualRunController;
 use Lcoy\BotPlatform\Admin\PanelActionController;
+use Lcoy\BotPlatform\Admin\PanelAssetController;
 use Lcoy\BotPlatform\Admin\PanelController;
 use Lcoy\BotPlatform\Admin\PanelRedirectController;
 use Lcoy\BotPlatform\Admin\RunsController;
@@ -120,8 +121,11 @@ $extenders = [
         // 并发与吞吐：共享子进程池并发数（每波领取量按并发数自动推导）。
         ->default('lcoy-bot-platform.dispatch.concurrency', 4),
 
-    // -- 管理 API（全部 admin-only，控制器内部 assertAdmin）------------------
+    // -- 管理 API（全部 admin-only，统一由 AdminController 校验管理员）--------
     (new Extend\Routes('api'))
+        // 面板静态资源放 API 路由：admin 应用中间件 DisableBrowserCache 会强制
+        // 覆盖 Cache-Control 为 no-store，放在这里才能带版本号长期私有缓存。
+        ->get('/bot-platform/asset/{asset}', 'lcoy.bot-platform.panel.asset', PanelAssetController::class)
         ->get('/bot-platform/accounts', 'lcoy.bot-platform.accounts.index', AccountsController::class)
         ->post('/bot-platform/accounts', 'lcoy.bot-platform.accounts.store', AccountsController::class)
         ->delete('/bot-platform/accounts/{userId}', 'lcoy.bot-platform.accounts.delete', AccountController::class)

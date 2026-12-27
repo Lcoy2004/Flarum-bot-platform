@@ -13,17 +13,15 @@ declare(strict_types=1);
 
 namespace Lcoy\BotPlatform\Admin;
 
-use Flarum\Http\RequestUtil;
 use Lcoy\BotPlatform\Action\BotActionRegistry;
 use Lcoy\BotPlatform\Task\TaskSourceResolver;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Psr\Http\Server\RequestHandlerInterface;
 
 /**
  * 动作目录：列出全部已注册的扩展动作（名称、描述、输入 schema、能力、来源扩展）。
  */
-class ActionsController implements RequestHandlerInterface
+class ActionsController extends AdminController
 {
     public function __construct(
         private readonly BotActionRegistry $actions,
@@ -31,10 +29,8 @@ class ActionsController implements RequestHandlerInterface
     ) {
     }
 
-    public function handle(ServerRequestInterface $request): ResponseInterface
+    protected function handleAsAdmin(ServerRequestInterface $request): ResponseInterface
     {
-        RequestUtil::getActor($request)->assertAdmin();
-
         $rows = [];
 
         foreach ($this->actions->descriptors() as $row) {

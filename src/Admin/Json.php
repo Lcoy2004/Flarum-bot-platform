@@ -29,13 +29,19 @@ final class Json
      */
     public static function respond(array $payload, int $status = 200): ResponseInterface
     {
-        $body = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $body = json_encode(
+            $payload,
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE
+        );
 
         $response = new Response();
         $response->getBody()->write($body === false ? '{}' : $body);
 
         return $response
             ->withHeader('Content-Type', 'application/json; charset=utf-8')
+            // 管理数据含账号配置与运行上下文，禁止任何中间缓存。
+            ->withHeader('Cache-Control', 'no-store, private')
+            ->withHeader('X-Content-Type-Options', 'nosniff')
             ->withStatus($status);
     }
 }

@@ -14,7 +14,6 @@ declare(strict_types=1);
 namespace Lcoy\BotPlatform\Admin;
 
 use Carbon\Carbon;
-use Flarum\Http\RequestUtil;
 use Lcoy\BotPlatform\Bot\BotAccount;
 use Lcoy\BotPlatform\Bot\BotAccountService;
 use Lcoy\BotPlatform\Run\DispatchResult;
@@ -22,7 +21,7 @@ use Lcoy\BotPlatform\Run\TriggerDispatcher;
 use Lcoy\BotPlatform\Task\TaskTypeRegistry;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Psr\Http\Server\RequestHandlerInterface;
+use Psr\Log\LoggerInterface;
 
 /**
  * POST /api/bot-platform/run —— 手动触发一次任务实例。
@@ -34,20 +33,19 @@ use Psr\Http\Server\RequestHandlerInterface;
  * 去重键带时间戳与随机后缀：重复点击会各生成一次运行（便于连续调试），
  * 而不会与 cron / 事件实例互相吞掉。
  */
-class ManualRunController implements RequestHandlerInterface
+class ManualRunController extends AdminController
 {
     public function __construct(
         private readonly TaskTypeRegistry $registry,
         private readonly BotAccountService $bots,
         private readonly TriggerDispatcher $dispatcher,
+        private readonly ?LoggerInterface $log = null,
     ) {
     }
 
-    public function handle(ServerRequestInterface $request): ResponseInterface
+    protected function handleAsAdmin(ServerRequestInterface $request): ResponseInterface
     {
-        RequestUtil::getActor($request)->assertAdmin();
-
-        $body = (array) $request->getParsedBody();
+        $body = $this->body($request);
         $rawTaskKey = $body['taskKey'] ?? null;
 
         if (! is_string($rawTaskKey) || $rawTaskKey === '') {
@@ -130,7 +128,10 @@ class ManualRunController implements RequestHandlerInterface
             // 多个目标机器人合并排入一个统一 Drain Job，由 Drain 内部并发执行。
             $results = $this->dispatcher->enqueueBatch($entries);
         } catch (\Throwable $e) {
-            return Json::respond(['ok' => false, 'error' => '入队失败：'.$e->getMessage()], 500);
+            // 不把内部异常细节（SQL、路径等）返回给客户端；管理员可在服务端日志排查。
+            $this->log?->error('[bot-platform] 手动触发入队失败：'.$e->getMessage(), ['exception' => $e]);
+
+            return Json::respond(['ok' => false, 'error' => '入队失败，请稍后重试或查看服务端日志。'], 500);
         }
 
         foreach ($results as $index => $result) {

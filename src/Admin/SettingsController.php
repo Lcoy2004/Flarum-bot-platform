@@ -13,13 +13,11 @@ declare(strict_types=1);
 
 namespace Lcoy\BotPlatform\Admin;
 
-use Flarum\Http\RequestUtil;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Lcoy\BotPlatform\Console\TickSchedule;
 use Lcoy\BotPlatform\Job\BotDrainJob;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Psr\Http\Server\RequestHandlerInterface;
 
 /**
  * POST /api/bot-platform/settings：读写本扩展设置（tick 开关/频率、
@@ -28,7 +26,7 @@ use Psr\Http\Server\RequestHandlerInterface;
  * 平台设置的键是封闭集合（白名单）：管理员只能改这几个键，不开放
  * 任意 settings 键写入。
  */
-class SettingsController implements RequestHandlerInterface
+class SettingsController extends AdminController
 {
     /** @var array<string> 平台自有设置键（唯一可经本端点修改的集合） */
     private const SETTING_KEYS = [
@@ -51,11 +49,9 @@ class SettingsController implements RequestHandlerInterface
     ) {
     }
 
-    public function handle(ServerRequestInterface $request): ResponseInterface
+    protected function handleAsAdmin(ServerRequestInterface $request): ResponseInterface
     {
-        RequestUtil::getActor($request)->assertAdmin();
-
-        $body = (array) $request->getParsedBody();
+        $body = $this->body($request);
 
         $updates = [];
 

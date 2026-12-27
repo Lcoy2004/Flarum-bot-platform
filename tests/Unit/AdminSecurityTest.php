@@ -26,14 +26,18 @@ use Lcoy\BotPlatform\Action\Builtin\Tags\TagsActions;
 use Lcoy\BotPlatform\Admin\AccountController;
 use Lcoy\BotPlatform\Admin\AccountsController;
 use Lcoy\BotPlatform\Admin\ActionsController;
+use Lcoy\BotPlatform\Admin\Input;
+use Lcoy\BotPlatform\Admin\Json;
 use Lcoy\BotPlatform\Admin\ManualRunController;
 use Lcoy\BotPlatform\Admin\PanelActionController;
+use Lcoy\BotPlatform\Admin\PanelAssetController;
 use Lcoy\BotPlatform\Admin\PanelController;
 use Lcoy\BotPlatform\Admin\PanelRedirectController;
 use Lcoy\BotPlatform\Admin\RunsController;
 use Lcoy\BotPlatform\Admin\SettingsController;
 use Lcoy\BotPlatform\Admin\StatsController;
 use Lcoy\BotPlatform\Admin\TasksController;
+use Lcoy\BotPlatform\Bot\BotRegistrar;
 use Lcoy\BotPlatform\Job\BotDrainJob;
 use Lcoy\BotPlatform\Task\TaskSourceResolver;
 use PHPUnit\Framework\TestCase;
@@ -60,6 +64,7 @@ final class AdminSecurityTest extends TestCase
             ActionsController::class,
             ManualRunController::class,
             PanelActionController::class,
+            PanelAssetController::class,
             PanelController::class,
             PanelRedirectController::class,
             RunsController::class,
@@ -209,6 +214,68 @@ final class AdminSecurityTest extends TestCase
             'lcoy-bot-platform.runs.retention_days',
             BotDrainJob::CONCURRENCY_KEY,
         ], array_keys($errors));
+    }
+
+    public function test_admin_json_responses_are_not_cacheable(): void
+    {
+        $response = Json::respond(['ok' => true]);
+
+        self::assertSame('no-store, private', $response->getHeaderLine('Cache-Control'));
+        self::assertSame('nosniff', $response->getHeaderLine('X-Content-Type-Options'));
+        self::assertSame('application/json; charset=utf-8', $response->getHeaderLine('Content-Type'));
+    }
+
+    public function test_input_rejects_non_scalar_values_strictly(): void
+    {
+        self::assertNull(Input::bool(null));
+        self::assertNull(Input::bool([]));
+        self::assertNull(Input::bool('maybe'));
+        self::assertFalse(Input::bool('false'));
+        self::assertTrue(Input::bool('1'));
+
+        self::assertNull(Input::intInRange(null, 1));
+        self::assertNull(Input::intInRange([], 1));
+        self::assertNull(Input::intInRange(true, 1));
+        self::assertNull(Input::intInRange(1.5, 1));
+        self::assertNull(Input::intInRange('12abc', 1));
+        self::assertSame(15, Input::intInRange(' 15 ', 1));
+    }
+
+    public function test_route_parameters_are_resolved_from_flarum_route_attributes(): void
+    {
+        $actor = new User();
+        $actor->id = 1;
+        $actor->username = 'admin';
+
+        // DELETE /accounts/{userId}：Flarum 把路径参数放在 routeParameters 属性里。
+        $registrar = $this->createStub(BotRegistrar::class);
+        $registrar->method('deregister')->with(42)->willReturn('not found');
+
+        $controller = new AccountController($registrar);
+
+        $request = (new ServerRequest([], [], '/api/bot-platform/accounts/42', 'DELETE'))
+            ->withAttribute('actorReference', $this->actorReference($actor))
+            ->withAttribute('routeParameters', ['userId' => '42']);
+
+        $response = $controller->handle($request);
+
+        self::assertSame(404, $response->getStatusCode());
+        self::assertStringContainsString('not found', (string) $response->getBody());
+
+        // 面板静态资源：按 routeParameters 取 css/js，并保留长期私有缓存头。
+        $asset = new PanelAssetController();
+        $assetRequest = (new ServerRequest([], [], '/api/bot-platform/asset/js', 'GET'))
+            ->withAttribute('actorReference', $this->actorReference($actor))
+            ->withAttribute('routeParameters', ['asset' => 'js']);
+        $assetResponse = $asset->handle($assetRequest);
+
+        self::assertSame(200, $assetResponse->getStatusCode());
+        self::assertSame('text/javascript; charset=utf-8', $assetResponse->getHeaderLine('Content-Type'));
+        self::assertSame('private, max-age=31536000, immutable', $assetResponse->getHeaderLine('Cache-Control'));
+        self::assertStringContainsString('window.__BP__', (string) $assetResponse->getBody());
+
+        $badRequest = $assetRequest->withAttribute('routeParameters', ['asset' => 'foo']);
+        self::assertSame(404, $asset->handle($badRequest)->getStatusCode());
     }
 
     private function actorReference(User $actor): ActorReference

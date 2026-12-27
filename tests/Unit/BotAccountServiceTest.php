@@ -100,6 +100,27 @@ final class BotAccountServiceTest extends DatabaseTestCase
         self::assertNull($service->setPriority(999, 1));
     }
 
+    public function test_resolve_actor_rejects_bot_promoted_to_admin(): void
+    {
+        $this->makeBot(9, true, null);
+
+        $db = \Illuminate\Database\Eloquent\Model::resolveConnection();
+        $db->table('groups')->insert([
+            'id' => 1,
+            'name_singular' => 'Admin',
+            'name_plural' => 'Admins',
+            'is_hidden' => false,
+            'created_at' => '2026-01-01 00:00:00',
+            'updated_at' => '2026-01-01 00:00:00',
+        ]);
+        $db->table('group_user')->insert(['user_id' => 9, 'group_id' => 1]);
+
+        [$user, $error] = (new BotAccountService())->resolveActor(9);
+
+        self::assertNull($user);
+        self::assertStringContainsString('管理员', (string) $error);
+    }
+
     public function test_is_bot_user_recognises_registered_accounts(): void
     {
         $this->makeBot(7, true, null);

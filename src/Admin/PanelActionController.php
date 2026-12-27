@@ -13,14 +13,12 @@ declare(strict_types=1);
 
 namespace Lcoy\BotPlatform\Admin;
 
-use Flarum\Http\RequestUtil;
 use Lcoy\BotPlatform\Bot\BotAccount;
 use Lcoy\BotPlatform\Bot\BotAccountService;
 use Lcoy\BotPlatform\Bot\BotRegistrar;
 use Lcoy\BotPlatform\Task\TaskTypeRegistry;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Psr\Http\Server\RequestHandlerInterface;
 
 /**
  * 编排面板的全部写操作（单一入口 + action 字段）。
@@ -34,7 +32,7 @@ use Psr\Http\Server\RequestHandlerInterface;
  * 认证与 CSRF 由 admin 应用的中间件保证（RequireAdministrateAbility +
  * CheckCsrfToken），这里再 assertAdmin 一次作为纵深防御。
  */
-class PanelActionController implements RequestHandlerInterface
+class PanelActionController extends AdminController
 {
     public function __construct(
         private readonly BotAccountService $bots,
@@ -43,15 +41,16 @@ class PanelActionController implements RequestHandlerInterface
     ) {
     }
 
-    public function handle(ServerRequestInterface $request): ResponseInterface
+    protected function handleAsAdmin(ServerRequestInterface $request): ResponseInterface
     {
-        RequestUtil::getActor($request)->assertAdmin();
+        $body = $this->body($request);
+        $action = $body['action'] ?? null;
 
-        $body = (array) $request->getParsedBody();
-        $action = (string) ($body['action'] ?? '');
-
-        if (! in_array($action, ['add', 'remove', 'toggle', 'persona', 'priority', 'assign'], true)) {
-            return Json::respond(['ok' => false, 'error' => '未知操作：'.$action], 422);
+        if (! is_string($action) || ! in_array($action, ['add', 'remove', 'toggle', 'persona', 'priority', 'assign'], true)) {
+            return Json::respond([
+                'ok' => false,
+                'error' => is_string($action) ? '未知操作：'.$action : '缺少有效的 action。',
+            ], 422);
         }
 
         $userId = Input::positiveInt($body['userId'] ?? null);
@@ -155,15 +154,15 @@ class PanelActionController implements RequestHandlerInterface
      */
     private function assign(int $userId, mixed $tasks): ResponseInterface
     {
-        if (! is_array($tasks)) {
-            return Json::respond(['ok' => false, 'error' => 'tasks 必须是数组。'], 422);
+        if (! is_array($tasks) || ($tasks !== [] && ! array_is_list($tasks))) {
+            return Json::respond(['ok' => false, 'error' => 'tasks 必须是有序数组。'], 422);
         }
 
         $known = array_keys($this->registry->all());
         $seen = [];
 
         foreach ($tasks as $task) {
-            $key = is_array($task) ? (string) ($task['key'] ?? '') : '';
+            $key = is_array($task) && is_string($task['key'] ?? null) ? $task['key'] : '';
 
             if ($key === '') {
                 return Json::respond(['ok' => false, 'error' => '任务项缺少 key。'], 422);

@@ -14,7 +14,6 @@ declare(strict_types=1);
 namespace Lcoy\BotPlatform\Run;
 
 use Carbon\Carbon;
-use Lcoy\BotPlatform\Bot\BotAccount;
 use Lcoy\BotPlatform\Bot\BotAccountService;
 use Lcoy\BotPlatform\Task\TaskTypeRegistry;
 
@@ -47,11 +46,7 @@ class RunStats
     public function snapshot(?array $bots = null): array
     {
         if ($bots === null) {
-            $accounts = $this->bots->allAccounts();
-            $bots = [
-                'total' => $accounts->count(),
-                'enabled' => $accounts->filter(static fn (BotAccount $bot): bool => $bot->is_enabled)->count(),
-            ];
+            $bots = $this->bots->accountCounts();
         }
 
         $runs = $this->windows();

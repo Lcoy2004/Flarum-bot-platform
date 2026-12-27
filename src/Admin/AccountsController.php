@@ -13,23 +13,21 @@ declare(strict_types=1);
 
 namespace Lcoy\BotPlatform\Admin;
 
-use Flarum\Http\RequestUtil;
 use Lcoy\BotPlatform\Bot\BotAccount;
 use Lcoy\BotPlatform\Bot\BotAccountService;
 use Lcoy\BotPlatform\Bot\BotRegistrar;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Psr\Http\Server\RequestHandlerInterface;
 
 /**
  * 机器人账号管理：GET 列表 / POST 注册或更新。
  *
- * 权限：仅管理员（assertAdmin）。新注册经 BotRegistrar（与管理面板
+ * 权限由 AdminController 统一校验。新注册经 BotRegistrar（与管理面板
  * 同一防线：拒绝管理员账号、自动加入 Bot 分组），更新则只覆盖传入
  * 的字段。管理员可启用/禁用账号（is_enabled）、编辑人格文本与每任务
  * 配置——满足“最小管理能力”要求。
  */
-class AccountsController implements RequestHandlerInterface
+class AccountsController extends AdminController
 {
     public function __construct(
         private readonly BotAccountService $bots,
@@ -37,10 +35,8 @@ class AccountsController implements RequestHandlerInterface
     ) {
     }
 
-    public function handle(ServerRequestInterface $request): ResponseInterface
+    protected function handleAsAdmin(ServerRequestInterface $request): ResponseInterface
     {
-        RequestUtil::getActor($request)->assertAdmin();
-
         return strtolower($request->getMethod()) === 'post'
             ? $this->store($request)
             : $this->index();
@@ -71,7 +67,7 @@ class AccountsController implements RequestHandlerInterface
 
     private function store(ServerRequestInterface $request): ResponseInterface
     {
-        $body = (array) $request->getParsedBody();
+        $body = $this->body($request);
 
         $userId = Input::positiveInt($body['userId'] ?? null);
 

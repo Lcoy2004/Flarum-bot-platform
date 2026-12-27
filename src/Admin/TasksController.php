@@ -13,12 +13,10 @@ declare(strict_types=1);
 
 namespace Lcoy\BotPlatform\Admin;
 
-use Flarum\Http\RequestUtil;
 use Lcoy\BotPlatform\Task\TaskSourceResolver;
 use Lcoy\BotPlatform\Task\TaskTypeRegistry;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Psr\Http\Server\RequestHandlerInterface;
 
 /**
  * GET /api/bot-platform/tasks：当前注册的全部任务类型（含其他扩展
@@ -27,7 +25,7 @@ use Psr\Http\Server\RequestHandlerInterface;
  *
  * `source` 字段标明任务来自哪个扩展——扩展是否成功加载，看这里即可。
  */
-class TasksController implements RequestHandlerInterface
+class TasksController extends AdminController
 {
     public function __construct(
         private readonly TaskTypeRegistry $registry,
@@ -35,10 +33,8 @@ class TasksController implements RequestHandlerInterface
     ) {
     }
 
-    public function handle(ServerRequestInterface $request): ResponseInterface
+    protected function handleAsAdmin(ServerRequestInterface $request): ResponseInterface
     {
-        RequestUtil::getActor($request)->assertAdmin();
-
         $items = [];
 
         foreach ($this->registry->descriptors() as $descriptor) {

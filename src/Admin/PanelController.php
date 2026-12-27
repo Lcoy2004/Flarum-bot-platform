@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace Lcoy\BotPlatform\Admin;
 
-use Flarum\Http\RequestUtil;
 use Flarum\Http\UrlGenerator;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Illuminate\Contracts\View\Factory;
@@ -27,22 +26,21 @@ use Lcoy\BotPlatform\Task\TaskSourceResolver;
 use Lcoy\BotPlatform\Task\TaskTypeRegistry;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Psr\Http\Server\RequestHandlerInterface;
 
 /**
  * 后台「机器人编排」面板的服务端片段。
  *
  * 面板内嵌在 admin SPA 的扩展设置页里（`?tab=panel`），由前端组件
- * 经 fetch 拉取本片段并挂载，不再单开页面。片段只含样式、标记与
- * 初始化脚本（无 html/head/body），样式全部限定在 .BpRoot 作用域内，
- * 不会污染 Flarum 后台自身样式。
+ * 经 fetch 拉取本片段并挂载，不再单开页面。片段只含标记、数据与
+ * 初始化脚本（无 html/head/body）；样式/脚本拆为独立缓存资源，样式
+ * 全部限定在 .BpRoot 作用域内，不会污染 Flarum 后台自身样式。
  *
  * 交互（拖拽）用浏览器原生 HTML5 Drag & Drop 实现，零构建依赖。
  * 数据读写全部经由 admin 应用的会话与 CSRF 校验（见 PanelActionController）。
  * 页面骨架（任务池、机器人列表、设置摘要、统计摘要）服务端渲染；
  * 「运行记录」由前端经 /api/bot-platform/runs 按需分页拉取。
  */
-class PanelController implements RequestHandlerInterface
+class PanelController extends AdminController
 {
     public function __construct(
         private readonly Factory $view,
@@ -56,12 +54,12 @@ class PanelController implements RequestHandlerInterface
     ) {
     }
 
-    public function handle(ServerRequestInterface $request): ResponseInterface
+    protected function handleAsAdmin(ServerRequestInterface $request): ResponseInterface
     {
-        RequestUtil::getActor($request)->assertAdmin();
-
         $accounts = $this->accounts();
         $tasks = $this->tasks();
+        $adminPath = self::pathOf($this->url, 'admin', '/admin');
+        $apiPath = self::pathOf($this->url, 'api', '/api');
 
         $html = $this->view->make('lcoy-bot-platform::admin.panel', [
             'csrfToken' => (string) $request->getAttribute('session')->token(),
@@ -69,9 +67,13 @@ class PanelController implements RequestHandlerInterface
             'tags' => $this->tasksNeedTags($tasks) ? $this->tagOptions() : [],
             'accounts' => $accounts,
             // 由站点路由配置推导根相对路径，兼容子目录部署与自定义 admin/api 路径。
-            'panelEndpoint' => self::pathOf($this->url, 'admin', '/admin').'/bot-platform/panel',
-            'runEndpoint' => self::pathOf($this->url, 'api', '/api').'/bot-platform/run',
-            'runsEndpoint' => self::pathOf($this->url, 'api', '/api').'/bot-platform/runs',
+            'panelEndpoint' => $adminPath.'/bot-platform/panel',
+            'runEndpoint' => $apiPath.'/bot-platform/run',
+            'runsEndpoint' => $apiPath.'/bot-platform/runs',
+            'panelAssetCss' => $apiPath.'/bot-platform/asset/css',
+            'panelAssetJs' => $apiPath.'/bot-platform/asset/js',
+            'panelCssVersion' => PanelAssets::version(PanelAssets::CSS),
+            'panelJsVersion' => PanelAssets::version(PanelAssets::JS),
             'settings' => $this->settings(),
             // 复用上面已查出的账号列表统计规模，避免重复查询 bot_accounts。
             'stats' => $this->stats->snapshot([

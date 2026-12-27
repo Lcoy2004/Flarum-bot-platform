@@ -90,7 +90,8 @@ class BotRegistrar
 
         try {
             return $connection->transaction(function () use ($userId, $user, $enabled, $persona, $taskConfig, $priority): array {
-                $account = $this->bots->upsert($userId, $enabled, $persona, $taskConfig, $priority);
+                // 上面已确认账号不存在，直接走 create 省去 upsert 的重复 SELECT。
+                $account = $this->bots->create($userId, $enabled, $persona, $taskConfig, $priority);
 
                 // 全自动：新机器人立即加入 Bot 分组，管理员只需按任务要求授权一次。
                 $this->groups->addUser($userId);

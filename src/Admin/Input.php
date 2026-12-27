@@ -23,10 +23,15 @@ namespace Lcoy\BotPlatform\Admin;
 final class Input
 {
     /**
-     * 严格解析布尔值；无法识别（如 "abc"、数组）时返回 null。
+     * 严格解析布尔值；无法识别（如 null、"abc"、数组）时返回 null。
      */
     public static function bool(mixed $value): ?bool
     {
+        // filter_var 会把 null 当成空串解析为 false，这里显式拒绝缺失/非标量。
+        if ($value === null || ! is_scalar($value)) {
+            return null;
+        }
+
         $parsed = filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
 
         return $parsed === null ? null : (bool) $parsed;
@@ -45,7 +50,8 @@ final class Input
      */
     public static function intInRange(mixed $value, int $min, ?int $max = null): ?int
     {
-        if (is_bool($value)) {
+        // 只接受整数/字符串：显式拒绝布尔、浮点、数组等，避免静默转换。
+        if (! is_int($value) && ! is_string($value)) {
             return null;
         }
 

@@ -13,26 +13,22 @@ declare(strict_types=1);
 
 namespace Lcoy\BotPlatform\Admin;
 
-use Flarum\Http\RequestUtil;
 use Lcoy\BotPlatform\Run\TaskRun;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Psr\Http\Server\RequestHandlerInterface;
 
 /**
  * GET /api/bot-platform/runs：任务运行记录的分页视图，支持按任务/
  * 状态/机器人筛选。失败原因（error 列）对管理员直读，用于诊断。
  */
-class RunsController implements RequestHandlerInterface
+class RunsController extends AdminController
 {
     private const PER_PAGE = 20;
 
-    public function handle(ServerRequestInterface $request): ResponseInterface
+    protected function handleAsAdmin(ServerRequestInterface $request): ResponseInterface
     {
-        RequestUtil::getActor($request)->assertAdmin();
-
         $params = $request->getQueryParams();
-        $page = max(1, (int) ($params['page'] ?? 1));
+        $page = Input::positiveInt($params['page'] ?? null) ?? 1;
 
         $query = TaskRun::query();
 
@@ -52,7 +48,7 @@ class RunsController implements RequestHandlerInterface
             $query->where(TaskRun::TABLE.'.status', $status);
         }
 
-        $botUserId = isset($params['bot']) ? (int) $params['bot'] : 0;
+        $botUserId = Input::positiveInt($params['bot'] ?? null) ?? 0;
 
         if ($botUserId > 0) {
             $query->where(TaskRun::TABLE.'.bot_user_id', $botUserId);

@@ -115,6 +115,24 @@ class BotAccountService
     }
 
     /**
+     * 机器人规模统计（总数 / 启用数）。
+     *
+     * 只读取 is_enabled 列，不加载 persona/task_config 等大字段；
+     * 若当前请求已载入全部账号快照则直接复用，避免第二次查询。
+     *
+     * @return array{total: int, enabled: int}
+     */
+    public function accountCounts(): array
+    {
+        $rows = $this->allCache ?? BotAccount::query()->get(['is_enabled']);
+
+        return [
+            'total' => $rows->count(),
+            'enabled' => $rows->filter(static fn (BotAccount $bot): bool => (bool) $bot->is_enabled)->count(),
+        ];
+    }
+
+    /**
      * 管理界面用的账号清单（附带 users.username）。
      *
      * 按权重降序、创建序排列——管理 API 与编排面板共用同一查询口径，
@@ -167,6 +185,11 @@ class BotAccountService
             return [null, sprintf('机器人账号（用户 #%d）对应的用户不存在，可能已被删除。', $botUserId)];
         }
 
+        // 注册后若该用户被提升为管理员，Gate 会绕过全部策略；执行前再次拦截。
+        if ($user->isAdmin()) {
+            return [null, sprintf('机器人账号（用户 #%d）拥有管理员权限，已拒绝执行以避免绕过授权。', $botUserId)];
+        }
+
         // 鉴权前的自愈：即使条款在运行时新增/更新，或接受记录被清理，
         // 也先补齐再让 CapabilityGuard 走原生权限检查，避免被降权为访客。
         // 上面已确认账号存在且启用，传 knownBot 跳过重复的账号查询。
@@ -196,13 +219,8 @@ class BotAccountService
             return $this->update($account, $enabled, $persona, $taskConfig, $priority);
         }
 
-        $account = new BotAccount();
-        $this->applyAttributes($account, $userId, $enabled, $persona, $taskConfig, $priority);
-
         try {
-            if ($this->saveIfDirty($account)) {
-                $this->flush();
-            }
+            return $this->create($userId, $enabled, $persona, $taskConfig, $priority);
         } catch (UniqueConstraintViolationException $e) {
             // 并发首次注册：另一请求先插入了同一 user_id，改为更新那一行。
             $account = BotAccount::query()->where('user_id', $userId)->first();
@@ -212,6 +230,25 @@ class BotAccountService
             }
 
             return $this->update($account, $enabled, $persona, $taskConfig, $priority);
+        }
+    }
+
+    /**
+     * 直接新建机器人账号（调用方已确认 user_id 不存在，省去一次 SELECT）。
+     * 并发撞击唯一索引时由调用方捕获异常处理。
+     */
+    public function create(
+        int $userId,
+        bool $enabled,
+        ?string $persona,
+        ?array $taskConfig,
+        ?int $priority = null,
+    ): BotAccount {
+        $account = new BotAccount();
+        $this->applyAttributes($account, $userId, $enabled, $persona, $taskConfig, $priority);
+
+        if ($this->saveIfDirty($account)) {
+            $this->flush();
         }
 
         return $account;
@@ -279,7 +316,7 @@ class BotAccountService
         $config = [];
 
         foreach ($tasks as $task) {
-            $key = is_array($task) ? (string) ($task['key'] ?? '') : '';
+            $key = is_array($task) && is_string($task['key'] ?? null) ? $task['key'] : '';
 
             if ($key === '') {
                 continue;
